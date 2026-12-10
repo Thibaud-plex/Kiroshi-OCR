@@ -1,0 +1,492 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kiroshi::OCR</title>
+<meta name="claude:search" content="Kiroshi::OCR, scanner et solveur pour le mini-jeu de piratage Breach Protocol de Cyberpunk 2077. On prend en photo la matrice de codes hexadécimaux, la page lit les codes et les séquences, puis affiche le chemin optimal case par case, directement sur la photo. Interface sombre façon terminal de netrunner, jaune-vert et cyan.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: terminal de netrunner, sec et lisible en plein jeu
+   IDEA: l'écran d'intrusion du jeu lui-même : matrice, tampon, séquences
+   PICTURE: la matrice résolue, chemin numéroté en cyan, en haut
+   COLOUR and TYPE: nuit #0b0c13, jaune-vert #d1ee5a, cyan #5ef2ff, rouge #ff5a50 ; Rajdhani
+   LAYOUT: mobile d'abord ; matrice puis séquences ; côte à côte au-dessus de 900px */
+:root{color-scheme:dark;--bg:#0b0c13;--panel:#11131d;--line:#2c3322;--ink:#d1ee5a;--dim:#8d9a5e;--cy:#5ef2ff;--red:#ff5a50;--txt:#e9eedb}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--txt);font:17px/1.45 Rajdhani,"Arial Narrow",system-ui,sans-serif;overflow-x:clip;padding-bottom:env(safe-area-inset-bottom)}
+button,label.btn{font:inherit;color:inherit;cursor:pointer}
+button:focus-visible,label.btn:focus-within{outline:2px solid var(--cy);outline-offset:2px}
+.wrap{max-width:1180px;margin:0 auto;padding:0 max(4vw,14px)}
+.hide{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{border-bottom:1px solid var(--line);background:linear-gradient(180deg,#151a10,transparent)}
+header .wrap{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap;padding-top:18px;padding-bottom:14px}
+h1{margin:0;font-size:clamp(32px,7vw,46px);line-height:1.05;font-weight:700;color:var(--ink);letter-spacing:.02em}
+h1 small{display:block;font-size:16px;font-weight:600;color:var(--dim);letter-spacing:0;margin-top:4px}
+.acts{display:flex;gap:10px;flex-wrap:wrap;padding:16px 0 6px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:52px;padding:0 20px;border:1px solid var(--ink);background:transparent;color:var(--ink);font-weight:700;font-size:18px;clip-path:polygon(0 0,calc(100% - 12px) 0,100% 12px,100% 100%,12px 100%,0 calc(100% - 12px))}
+.btn.main{background:var(--ink);color:#10130a;flex:1 1 220px}
+.btn.sec{flex:1 1 140px}
+.btn input{position:absolute;width:1px;height:1px;opacity:0}
+.btn svg{width:22px;height:22px}
+#status{margin:8px 0 0;padding:10px 14px;border-left:3px solid var(--cy);background:#0f1a1e;color:var(--cy);font-weight:600}
+#status.err{border-color:var(--red);color:var(--red);background:#1e1010}
+.bar{height:6px;background:#1b2229;margin-top:8px}.bar i{display:block;height:100%;width:0;background:var(--cy);transition:width .2s}
+</style>
+<header><div class="wrap">
+  <h1>Kiroshi::OCR<small>Prends la grille en photo, suis le chemin.</small></h1>
+</div></header>
+<div class="wrap">
+  <div class="acts">
+    <label class="btn main"><input id="camIn" type="file" accept="image/*" capture="environment">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>Scanner l'écran</label>
+    <label class="btn sec"><input id="galIn" type="file" accept="image/*">Depuis la galerie</label>
+  </div>
+  <div id="status" class="hide"><span id="stTxt"></span><div class="bar"><i id="stBar"></i></div></div>
+</div>
+
+<style>
+.board{display:grid;gap:18px;padding:18px 0}
+@media(min-width:900px){.board{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);align-items:start}}
+.pan{background:var(--panel);border:1px solid var(--line);position:relative}
+.pan h2{margin:0;padding:10px 14px;font-size:18px;font-weight:700;color:#10130a;background:var(--ink);display:flex;justify-content:space-between;align-items:center;gap:8px}
+.pan h2 span{font-weight:600;font-size:15px}
+.pan .in{padding:14px}
+.note{font-size:14px;color:var(--dim);margin:8px 0 0}
+#mx{display:grid;gap:4px;margin:0 auto;max-width:520px}
+.cell{aspect-ratio:1;border:1px solid transparent;background:transparent;color:var(--txt);font-weight:700;font-size:clamp(17px,4.6vw,26px);position:relative;padding:0;min-height:40px}
+.cell.r0{background:#1a2012}
+.cell.unk{color:var(--red);border:1px dashed var(--red)}
+.cell.on{background:#0d2a30;border-color:var(--cy);color:var(--cy)}
+.cell.on.st{box-shadow:0 0 0 2px var(--cy) inset}
+.cell b{position:absolute;top:2px;left:4px;font-size:13px;line-height:1;color:#0b0c13;background:var(--cy);padding:2px 4px}
+.cell.paint{border-color:#3a4528}
+#path{display:flex;flex-wrap:wrap;gap:6px;margin-top:14px;padding:0;list-style:none}
+#path li{border:1px solid var(--cy);color:var(--cy);padding:4px 8px;font-weight:700;font-size:16px;white-space:nowrap}
+#path li em{font-style:normal;color:var(--dim);font-size:13px;font-weight:600;margin-left:4px}
+#verdict{margin:12px 0 0;font-weight:700;font-size:18px;color:var(--ink)}
+#verdict.bad{color:var(--red)}
+</style>
+<main class="wrap board">
+  <section class="pan" aria-labelledby="mxT">
+    <h2 id="mxT">Matrice de code <span id="mxInfo">Exemple</span></h2>
+    <div class="in">
+      <div id="mx"></div>
+      <p id="verdict"></p>
+      <ol id="path"></ol>
+      <p class="note">Le chemin commence toujours sur la première ligne, puis alterne colonne, ligne, colonne… Les cases numérotées sont à cliquer dans cet ordre.</p>
+    </div>
+  </section>
+
+<style>
+.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.step{display:flex;align-items:center;border:1px solid var(--line)}
+.step button{width:44px;height:44px;border:0;background:#1a2012;color:var(--ink);font-size:22px;font-weight:700}
+.step output{min-width:44px;text-align:center;font-weight:700;font-size:20px;color:var(--txt)}
+.lbl{font-weight:700;color:var(--ink);min-width:110px}
+.buf{display:flex;gap:4px;margin-top:10px;flex-wrap:wrap}
+.buf i{width:30px;height:30px;border:1px dashed var(--dim);display:grid;place-items:center;font-style:normal;font-size:13px;font-weight:700}
+.buf i.f{border:1px solid var(--cy);color:var(--cy)}
+.seq{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:10px 0;border-top:1px solid var(--line)}
+.seq .tg{min-height:44px;padding:0 10px;border:1px solid var(--ink);background:transparent;color:var(--ink);font-weight:700;font-size:15px;min-width:96px;text-align:left}
+.seq.ok .tg{background:var(--ink);color:#10130a}
+.seq.off .tg{border-style:dashed;color:var(--dim);border-color:var(--dim)}
+.seq.off .chip{opacity:.4}
+.chip{min-width:44px;min-height:44px;border:1px solid #4a5634;background:#151910;color:var(--txt);font-weight:700;font-size:18px}
+.chip.add{border-style:dashed;color:var(--ink)}
+.chip.del{border-color:transparent;background:transparent;color:var(--red);font-size:22px;margin-left:auto}
+.pal{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.pal button{min-width:52px;min-height:48px;border:1px solid #4a5634;background:#151910;color:var(--txt);font-weight:700;font-size:19px}
+.pal button[aria-pressed=true]{background:var(--cy);color:#0b0c13;border-color:var(--cy)}
+.ghost{min-height:44px;padding:0 14px;border:1px solid var(--line);background:transparent;color:var(--txt);font-weight:600}
+</style>
+  <div style="display:grid;gap:18px">
+  <section class="pan" aria-labelledby="sqT">
+    <h2 id="sqT">Séquences <span>Touche un nom pour l'ignorer</span></h2>
+    <div class="in">
+      <div class="row"><span class="lbl">Tampon</span>
+        <div class="step"><button id="bufM" aria-label="Moins de cases">−</button><output id="bufV">6</output><button id="bufP" aria-label="Plus de cases">+</button></div></div>
+      <div class="buf" id="bufBox"></div>
+      <div id="seqs" style="margin-top:12px"></div>
+      <button class="ghost" id="addSeq" style="margin-top:6px">+ Ajouter une séquence</button>
+    </div>
+  </section>
+  <section class="pan" aria-labelledby="edT">
+    <h2 id="edT">Corriger <span>Pinceau</span></h2>
+    <div class="in">
+      <p class="note" style="margin:0">Choisis un code, puis touche les cases de la matrice à corriger, ou le « + » d'une séquence pour l'y ajouter. Touche un code de séquence pour l'enlever.</p>
+      <div class="pal" id="pal"></div>
+      <div class="row" style="margin-top:14px"><span class="lbl">Taille</span>
+        <div class="step"><button id="szM" aria-label="Grille plus petite">−</button><output id="szV">5</output><button id="szP" aria-label="Grille plus grande">+</button></div>
+        <button class="ghost" id="clr">Vider la grille</button></div>
+    </div>
+  </section>
+  </div>
+</main>
+
+<style>
+#phWrap{padding-bottom:28px}
+#ph{width:100%;height:auto;display:block;background:#000}
+.phbar{display:flex;gap:10px;flex-wrap:wrap;padding:10px 14px}
+</style>
+<div class="wrap hide" id="phWrap">
+  <section class="pan" aria-labelledby="phT">
+    <h2 id="phT">Sur ta photo <span>zoom sur la matrice</span></h2>
+    <canvas id="ph"></canvas>
+    <div class="phbar"><button class="ghost" id="phTog">Photo entière</button><button class="ghost" id="phRe">Relancer la lecture</button></div>
+  </section>
+</div>
+
+<script src="tesseract.min.js" defer></script>
+<script>
+{
+const CODES=['1C','55','7A','BD','E9','FF'];
+const $=id=>document.getElementById(id);
+const store={get(k,d){try{const v=localStorage.getItem('bscan.'+k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem('bscan.'+k,JSON.stringify(v))}catch(e){}}};
+
+// ---------- état ----------
+let grid=[['1C','BD','55','E9','55'],['1C','BD','1C','55','E9'],['55','E9','E9','BD','BD'],['55','FF','FF','1C','7A'],['55','1C','1C','55','1C']];
+let seqs=[['BD','E9','1C'],['BD','7A','BD'],['BD','1C','BD','55']];
+let enabled=[true,true,true];
+let buffer=store.get('buffer',6);
+let brush=null, sol=null, photo=null, showPath=true, sample=true;
+
+// ---------- solveur ----------
+function solveBreach(grid,seqs,buffer,enabled){
+  const R=grid.length,C=grid[0]?grid[0].length:0;
+  const idx=seqs.map((s,i)=>i).filter(i=>seqs[i].length>0&&enabled[i]!==false);
+  const weight=i=>1000+(1<<i);
+  const has=(a,b)=>(' '+a.join(' ')+' ').includes(' '+b.join(' ')+' ');
+  const scoreOf=codes=>{let sc=0;const got=[];seqs.forEach((q,i)=>{if(q.length&&enabled[i]!==false&&has(codes,q)){sc+=weight(i);got.push(i)}});return{sc,got}};
+  const cands=[],seen=new Set();
+  const build=order=>{
+    let vs=[{t:seqs[order[0]].slice(),br:new Set([0])}];
+    for(let k=1;k<order.length;k++){
+      const b=seqs[order[k]],nx=[];
+      for(const v of vs){
+        const a=v.t;
+        if(has(a,b)){nx.push(v);continue}
+        let o=0;
+        for(let L=Math.min(a.length,b.length)-1;L>0;L--){let ok=true;for(let j=0;j<L;j++)if(a[a.length-L+j]!==b[j]){ok=false;break}if(ok){o=L;break}}
+        if(o>0)nx.push({t:a.concat(b.slice(o)),br:new Set(v.br)});
+        nx.push({t:a.concat(b),br:new Set([...v.br,a.length])});
+      }
+      vs=nx.filter(v=>v.t.length<=buffer);
+      if(!vs.length)return;
+    }
+    for(const v of vs){const key=v.t.join(',')+'|'+[...v.br].sort().join(',');if(!seen.has(key)){seen.add(key);cands.push(v)}}
+  };
+  const perm=(cur,rest)=>{if(cur.length)build(cur);for(let i=0;i<rest.length;i++)perm(cur.concat(rest[i]),rest.slice(0,i).concat(rest.slice(i+1)))};
+  perm([],idx);
+  const used=new Uint8Array(R*C);
+  const findPath=(t,br,maxF)=>{
+    const path=[];
+    const rec=(pos,isRow,line,fl)=>{
+      if(pos===t.length)return true;
+      const n=isRow?C:R;
+      for(let j=0;j<n;j++){const r=isRow?line:j,c=isRow?j:line,id=r*C+c;
+        if(used[id]||grid[r][c]!==t[pos])continue;
+        used[id]=1;path.push([r,c]);if(rec(pos+1,!isRow,isRow?c:r,fl))return true;used[id]=0;path.pop()}
+      if(fl>0&&br.has(pos)){for(let j=0;j<n;j++){const r=isRow?line:j,c=isRow?j:line,id=r*C+c;
+        if(used[id])continue;
+        used[id]=1;path.push([r,c]);if(rec(pos,!isRow,isRow?c:r,fl-1))return true;used[id]=0;path.pop()}}
+      return false};
+    for(let f=0;f<=maxF;f++){used.fill(0);path.length=0;if(rec(0,true,0,f))return path.slice()}
+    return null};
+  const est=cands.map(v=>({v,s:scoreOf(v.t).sc})).sort((a,b)=>b.s-a.s||a.v.t.length-b.v.t.length);
+  let best=null;
+  for(const {v,s} of est){
+    if(best&&s<best.sc)break;
+    const p=findPath(v.t,v.br,buffer-v.t.length);if(!p)continue;
+    const {sc,got}=scoreOf(p.map(([r,c])=>grid[r][c]));
+    if(!best||sc>best.sc||(sc===best.sc&&p.length<best.path.length))best={sc,got,path:p};
+  }
+  return best||{sc:0,got:[],path:[]};
+}
+
+// ---------- rendu ----------
+function renderAll(){
+  seqs.forEach((s,i)=>{if(enabled[i]===undefined)enabled[i]=true});
+  sol=solveBreach(grid,seqs,buffer,enabled);
+  renderMatrix();renderSeqs();renderBuf();renderPath();drawPhoto();
+  $('bufV').value=buffer;$('szV').value=grid.length;
+  $('mxInfo').textContent=sample?'Exemple':(photo?'Lue sur la photo':'Saisie');
+}
+function renderMatrix(){
+  const R=grid.length,C=grid[0].length,mx=$('mx');
+  mx.style.gridTemplateColumns=`repeat(${C},minmax(0,1fr))`;
+  const step={};sol.path.forEach(([r,c],i)=>step[r+','+c]=i+1);
+  let h='';
+  for(let r=0;r<R;r++)for(let c=0;c<C;c++){
+    const v=grid[r][c],s=step[r+','+c];
+    const cls=['cell',r===0?'r0':'',v?'':'unk',s?'on':'',s===1?'st':'',brush!==null?'paint':''].join(' ');
+    h+=`<button class="${cls}" data-r="${r}" data-c="${c}" aria-label="Ligne ${r+1}, colonne ${c+1} : ${v||'inconnu'}${s?', étape '+s:''}">${s?`<b>${s}</b>`:''}${v||'??'}</button>`;
+  }
+  mx.innerHTML=h;
+}
+function renderSeqs(){
+  $('seqs').innerHTML=seqs.map((s,i)=>{
+    const ok=sol.got.includes(i),off=enabled[i]===false;
+    return `<div class="seq ${ok?'ok':''} ${off?'off':''}"><button class="tg" data-tg="${i}" aria-pressed="${!off}">${off?'Ignorée':ok?'Réussie':'Séquence '+(i+1)}</button>`+
+      s.map((c,j)=>`<button class="chip" data-s="${i}" data-j="${j}" aria-label="Retirer ${c}">${c}</button>`).join('')+
+      `<button class="chip add" data-add="${i}" aria-label="Ajouter le code du pinceau">+</button><button class="chip del" data-rm="${i}" aria-label="Supprimer la séquence">×</button></div>`}).join('')||'<p class="note">Aucune séquence. Ajoute-en une avec le bouton ci-dessous.</p>';
+}
+function renderBuf(){
+  let h='';for(let i=0;i<buffer;i++){const p=sol.path[i];h+=`<i class="${p?'f':''}">${p?grid[p[0]][p[1]]:''}</i>`}
+  $('bufBox').innerHTML=h;
+}
+function renderPath(){
+  const n=seqs.filter((s,i)=>s.length&&enabled[i]!==false).length,g=sol.got.length,v=$('verdict');
+  if(!n){v.textContent='Ajoute au moins une séquence.';v.className='bad';$('path').innerHTML='';return}
+  if(grid.flat().some(x=>!x)){}
+  v.className=g?'':'bad';
+  v.textContent=g?`${g} séquence${g>1?'s':''} sur ${n} en ${sol.path.length} case${sol.path.length>1?'s':''}`:'Aucune séquence possible avec ce tampon.';
+  $('path').innerHTML=sol.path.map(([r,c],i)=>`<li>${i+1}. ${grid[r][c]}<em>L${r+1} C${c+1}</em></li>`).join('');
+}
+function renderPal(){
+  $('pal').innerHTML=CODES.concat(['??']).map(c=>`<button data-b="${c}" aria-pressed="${brush===c}">${c}</button>`).join('');
+}
+
+// ---------- photo ----------
+function drawPhoto(){
+  if(!photo){$('phWrap').classList.add('hide');return}
+  $('phWrap').classList.remove('hide');
+  const cv=$('ph'),img=photo.img,P=photo.pos;
+  let sx=0,sy=0,sw=img.width,sh=img.height;
+  if(P&&showPath){const R=P.length,C=P[0].length,m=photo.pitch*0.75,k0=1/photo.scale;
+    sx=Math.max(0,(P[0][0][0]-m)*k0);sy=Math.max(0,(P[0][0][1]-m)*k0);
+    sw=Math.min(img.width,(P[R-1][C-1][0]+m)*k0)-sx;sh=Math.min(img.height,(P[R-1][C-1][1]+m)*k0)-sy}
+  const W=Math.min(1200,Math.max(600,sw)),k=W/sw;
+  cv.width=Math.round(W);cv.height=Math.round(sh*k);
+  const x=cv.getContext('2d');x.drawImage(img,sx,sy,sw,sh,0,0,cv.width,cv.height);
+  if(!showPath||!P)return;
+  const s=photo.scale,pt=([r,c])=>{const p=P[r]&&P[r][c];return p?[(p[0]/s-sx)*k,(p[1]/s-sy)*k]:null};
+  const sz=photo.pitch/s*k*0.9;
+  x.fillStyle='rgba(0,0,0,.35)';x.fillRect(0,0,cv.width,cv.height);
+  x.lineWidth=Math.max(2,sz*0.07);x.strokeStyle='#5ef2ff';x.setLineDash([sz*.15,sz*.1]);
+  x.beginPath();sol.path.forEach((p,i)=>{const q=pt(p);if(q)i?x.lineTo(q[0],q[1]):x.moveTo(q[0],q[1])});x.stroke();x.setLineDash([]);
+  sol.path.forEach((p,i)=>{const q=pt(p);if(!q)return;
+    x.fillStyle='rgba(94,242,255,.12)';x.fillRect(q[0]-sz/2,q[1]-sz/2,sz,sz);
+    x.lineWidth=Math.max(2,sz*0.06);x.strokeStyle='#5ef2ff';x.strokeRect(q[0]-sz/2,q[1]-sz/2,sz,sz);
+    const b=sz*0.3;x.fillStyle='#5ef2ff';x.fillRect(q[0]-sz/2,q[1]-sz/2,b,b);
+    x.fillStyle='#0b0c13';x.font=`700 ${Math.round(b*0.8)}px Rajdhani,sans-serif`;x.textAlign='center';x.textBaseline='middle';
+    x.fillText(String(i+1),q[0]-sz/2+b/2,q[1]-sz/2+b/2+1)});
+}
+
+// ---------- lecture (OCR) ----------
+let worker=null;
+function status(t,p,err){const s=$('status');s.classList.remove('hide');s.classList.toggle('err',!!err);$('stTxt').textContent=t;$('stBar').style.width=(p==null?0:Math.round(p*100))+'%';$('stBar').parentNode.style.display=p==null?'none':''}
+async function getWorker(){
+  if(worker)return worker;
+  if(!window.Tesseract)throw new Error('module de lecture absent');
+  const base=new URL('./',document.baseURI).href;
+  status('Chargement du module de lecture (une seule fois, environ 8 Mo)…',0.05);
+  worker=await Tesseract.createWorker('eng',1,{workerPath:base+'worker-wrap.js',workerBlobURL:false,corePath:base,langPath:base.replace(/\/$/,''),cacheMethod:'none',
+    logger:m=>{if(m.status==='recognizing text')status('Lecture des codes…',m.progress);else if(m.progress!=null)status('Chargement du module de lecture (une seule fois, environ 8 Mo)…',Math.max(0.05,m.progress))}});
+  await worker.setParameters({tessedit_char_whitelist:'0123456789ABCDEF',tessedit_pageseg_mode:'11'});
+  return worker;
+}
+function loadImg(file){return new Promise((ok,ko)=>{const u=URL.createObjectURL(file),im=new Image();im.onload=()=>ok(im);im.onerror=()=>ko(new Error('image illisible'));im.src=u})}
+function prep(img,mode){
+  const M=1800,k=Math.min(1,M/Math.max(img.width,img.height)),W=Math.round(img.width*k),H=Math.round(img.height*k);
+  const cv=document.createElement('canvas');cv.width=W;cv.height=H;const x=cv.getContext('2d',{willReadFrequently:true});
+  x.drawImage(img,0,0,W,H);const col=x.getImageData(0,0,W,H);const d=x.getImageData(0,0,W,H),p=d.data,L=new Float32Array(W*H);
+  for(let i=0;i<W*H;i++){const r=p[i*4],g=p[i*4+1],b=p[i*4+2];L[i]=mode==='hi'?Math.max(r,g,b)*0.6+(0.3*r+0.6*g+0.1*b)*0.4:0.3*r+0.6*g+0.1*b}
+  const I=new Float64Array((W+1)*(H+1));
+  for(let y=0;y<H;y++){let s=0;for(let xx=0;xx<W;xx++){s+=L[y*W+xx];I[(y+1)*(W+1)+xx+1]=I[y*(W+1)+xx+1]+s}}
+  const S=Math.max(8,Math.round(Math.max(W,H)/40)),t=mode==='hi'?1.25:1.15;
+  for(let y=0;y<H;y++)for(let xx=0;xx<W;xx++){
+    const x0=Math.max(0,xx-S),x1=Math.min(W-1,xx+S),y0=Math.max(0,y-S),y1=Math.min(H-1,y+S);
+    const n=(x1-x0+1)*(y1-y0+1),sum=I[(y1+1)*(W+1)+x1+1]-I[y0*(W+1)+x1+1]-I[(y1+1)*(W+1)+x0]+I[y0*(W+1)+x0];
+    const v=L[y*W+xx],on=v>sum/n*t&&v>55,o=(y*W+xx)*4;p[o]=p[o+1]=p[o+2]=on?0:255;p[o+3]=255}
+  x.putImageData(d,0,0);return{cv,scale:k,col};
+}
+const SIM=[['B','8'],['D','0'],['E','F'],['1','7'],['C','0'],['5','6'],['9','8'],['A','4'],['C','6'],['3','5'],['3','8'],['3','B'],['5','S'],['1','2']];
+const cc=(a,b)=>a===b?0:SIM.some(([u,v])=>(u===a&&v===b)||(u===b&&v===a))?0.4:1;
+function snap(t){let best=null,b2=9;for(const c of CODES){const d=cc(t[0],c[0])+cc(t[1],c[1]);if(!best||d<best.d){if(best)b2=best.d;best={c,d}}else if(d<b2)b2=d}return best&&b2>best.d?best:null}
+function parse(t){ // découpe "E9535BD" en codes valides (programmation dynamique)
+  const n=t.length,dp=Array(n+1).fill(1e9),bk=Array(n+1);dp[0]=0;
+  for(let i=0;i<n;i++){if(dp[i]>=1e9)continue;
+    if(dp[i]+0.9<dp[i+1]){dp[i+1]=dp[i]+0.9;bk[i+1]=[i,null]}
+    if(i+2<=n){const s=snap(t.substr(i,2));if(s&&s.d<=1&&dp[i]+s.d<dp[i+2]){dp[i+2]=dp[i]+s.d;bk[i+2]=[i,s]}}}
+  const out=[];let i=n;while(i>0){const [j,s]=bk[i];if(s)out.unshift({i:j,c:s.c,d:s.d});i=j}
+  return out}
+function tokens(words){
+  const out=[];
+  for(const w of words){
+    const t=(w.text||'').toUpperCase().replace(/[^0-9A-FS]/g,''),b=w.bbox;if(t.length<2)continue;
+    const cw=(b.x1-b.x0)/t.length;
+    for(const k of parse(t))out.push({code:k.c,cost:k.d,cx:b.x0+cw*(k.i+1),cy:(b.y0+b.y1)/2,h:b.y1-b.y0});
+  }
+  return out;
+}
+const med=a=>{const s=a.slice().sort((x,y)=>x-y);return s.length?s[s.length>>1]:0};
+function clus(items,key,tol){const s=items.slice().sort((a,b)=>a[key]-b[key]),g=[];for(const it of s){const l=g[g.length-1];if(l&&it[key]-l.m<=tol){l.a.push(it);l.m=l.a.reduce((q,o)=>q+o[key],0)/l.a.length}else g.push({a:[it],m:it[key]})}return g}
+function regular(gs){
+  while(gs.length>2){const d=gs.slice(1).map((g,i)=>g.m-gs[i].m),m=med(d);
+    if(d[0]>2.6*m)gs.shift();else if(d[d.length-1]>2.6*m)gs.pop();else break}
+  if(gs.length<2)return gs.map(g=>g.m);
+  const d=gs.slice(1).map((g,i)=>g.m-gs[i].m),m=med(d),out=[gs[0].m];
+  d.forEach((x,i)=>{const k=Math.round(x/m);for(let j=1;j<k;j++)out.push(gs[i].m+x*j/k);out.push(gs[i+1].m)});
+  return out;
+}
+function analyze(toks){
+  const strong=toks.filter(t=>t.cost<=0.5);if(strong.length<6)return null;
+  const h=med(strong.map(t=>t.h));
+  let cols=clus(strong,'cx',h*0.9);if(cols.length<3)return null;
+  let left=cols,right=[];
+  if(cols.length>=3){const d=cols.slice(1).map((g,i)=>g.m-cols[i].m),m=med(d);let gi=0;d.forEach((x,i)=>{if(x>d[gi])gi=i});
+    if(d[gi]>1.8*m&&d[gi]>3*h){left=cols.slice(0,gi+1);right=cols.slice(gi+1)}}
+  const cnt=g=>g.reduce((s,c)=>s+c.a.length,0);
+  if(cnt(right)>cnt(left)){left=right;right=[]}
+  const mxC=Math.max(...left.map(c=>c.a.length));
+  left=left.filter(c=>c.a.length>=Math.max(2,Math.ceil(mxC*0.4)));
+  const colM=regular(left);
+  const mt=left.flatMap(c=>c.a);
+  let rows=clus(mt,'cy',h*0.7);
+  rows=rows.filter(r=>r.a.length>=Math.max(2,Math.ceil(colM.length*0.4)));
+  const rowM=regular(rows);
+  if(colM.length<3||rowM.length<3)return null;
+  const pitch=med([...colM.slice(1).map((v,i)=>v-colM[i]),...rowM.slice(1).map((v,i)=>v-rowM[i])]);
+  const near=(arr,v)=>{let bi=0;arr.forEach((a,i)=>{if(Math.abs(a-v)<Math.abs(arr[bi]-v))bi=i});return Math.abs(arr[bi]-v)<pitch*0.45?bi:-1};
+  const g=rowM.map(()=>colM.map(()=>null)),gc=rowM.map(()=>colM.map(()=>9));
+  for(const t of toks){const r=near(rowM,t.cy),c=near(colM,t.cx);if(r<0||c<0)continue;if(t.cost<gc[r][c]){g[r][c]=t.code;gc[r][c]=t.cost}}
+  const pos=rowM.map(y=>colM.map(x=>[x,y]));
+  // séquences : à droite de la matrice
+  const xr=colM[colM.length-1]+pitch*0.8,top=rowM[0]-pitch*2.5,bot=rowM[rowM.length-1]+pitch;
+  const st=toks.filter(t=>t.cost<=0.8).filter(t=>t.cx>xr&&t.cy>top&&t.cy<bot);
+  const sq=[];
+  for(const r of clus(st,'cy',h*0.6)){
+    const a=r.a.sort((p,q)=>p.cx-q.cx),gp=a.slice(1).map((t,i)=>t.cx-a[i].cx),lim=Math.max(3.2*h,2.2*Math.min(...gp));let seg=[a[0]];
+    for(let i=1;i<a.length;i++){if(a[i].cx-a[i-1].cx>lim)break;seg.push(a[i])}
+    const mc=seg.reduce((q,t)=>q+t.cost,0)/seg.length;
+    if(seg.length>=2&&seg.length<=6&&mc<=0.5)sq.push(seg.map(t=>t.code));
+  }
+  return{grid:g,cost:gc,pos,pitch,seqs:sq.slice(0,5),n:g.flat().filter(Boolean).length};
+}
+function crop(col,cx,cy,w,h){ // découpe une case, seuil d'Otsu local, texte noir sur blanc
+  const W=col.width,x0=Math.max(0,Math.round(cx-w/2)),y0=Math.max(0,Math.round(cy-h/2)),x1=Math.min(W,Math.round(cx+w/2)),y1=Math.min(col.height,Math.round(cy+h/2));
+  const cw=x1-x0,ch=y1-y0;if(cw<4||ch<4)return null;
+  const L=new Float32Array(cw*ch),hist=new Array(256).fill(0);
+  for(let y=0;y<ch;y++)for(let x=0;x<cw;x++){const o=((y0+y)*W+x0+x)*4,p=col.data,v=Math.max(p[o],p[o+1],p[o+2]);L[y*cw+x]=v;hist[v|0]++}
+  let sum=0;for(let i=0;i<256;i++)sum+=i*hist[i];let sB=0,wB=0,bt=0,bv=-1;const N=cw*ch;
+  for(let i=0;i<256;i++){wB+=hist[i];if(!wB)continue;const wF=N-wB;if(!wF)break;sB+=i*hist[i];const mB=sB/wB,mF=(sum-sB)/wF,v=wB*wF*(mB-mF)**2;if(v>bv){bv=v;bt=i}}
+  const k=Math.max(1,72/ch),pad=16,cv=document.createElement('canvas');cv.width=Math.round(cw*k)+pad*2;cv.height=Math.round(ch*k)+pad*2;
+  const x=cv.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,cv.width,cv.height);
+  const t=document.createElement('canvas');t.width=cw;t.height=ch;const tx=t.getContext('2d'),id=tx.createImageData(cw,ch);
+  for(let i=0;i<N;i++){const on=L[i]>bt;id.data[i*4]=id.data[i*4+1]=id.data[i*4+2]=on?0:255;id.data[i*4+3]=255}
+  tx.putImageData(id,0,0);x.imageSmoothingEnabled=true;x.drawImage(t,pad,pad,cv.width-pad*2,cv.height-pad*2);return cv;
+}
+async function readCell(w,col,cx,cy,pitch){
+  let best=null;
+  for(const [fw,fh,dy] of [[0.9,0.62,0],[0.74,0.5,0],[1,0.74,0.04],[0.82,0.56,-0.05]]){
+    const cv=crop(col,cx,cy+dy*pitch,pitch*fw,pitch*fh);if(!cv)continue;
+    const {data}=await w.recognize(cv);
+    const k=parse((data.text||'').toUpperCase().replace(/[^0-9A-FS]/g,''));
+    if(k.length===1&&k[0].d<=1&&(!best||k[0].d<best.d))best=k[0];
+    if(best&&best.d===0)break;
+  }
+  return best;
+}
+async function squareUp(w,a,col){ // les grilles du jeu sont carrées : retrouve une ligne ou colonne ratée (souvent la 1re, surlignée)
+  await w.setParameters({tessedit_pageseg_mode:'7'});
+  for(let guard=0;guard<3;guard++){
+    const R=a.grid.length,C=a.grid[0].length;if(R===C)break;
+    const rowsMissing=R<C,opts=[];
+    for(const side of [-1,1]){
+      const cells=[];
+      if(rowsMissing){const y=side<0?a.pos[0][0][1]-a.pitch:a.pos[R-1][0][1]+a.pitch;if(y<a.pitch*0.3||y>col.height-a.pitch*0.3)continue;for(let c=0;c<C;c++)cells.push([a.pos[0][c][0],y])}
+      else{const x=side<0?a.pos[0][0][0]-a.pitch:a.pos[0][C-1][0]+a.pitch;if(x<a.pitch*0.3||x>col.width-a.pitch*0.3)continue;for(let r=0;r<R;r++)cells.push([x,a.pos[r][0][1]])}
+      const res=[];for(const [x,y] of cells){status('Recherche d\'une ligne manquante…',null);res.push(await readCell(w,col,x,y,a.pitch))}
+      opts.push({side,cells,res,n:res.filter(Boolean).length});
+    }
+    opts.sort((p,q)=>q.n-p.n);const o=opts[0];
+    if(!o||o.n<Math.ceil((rowsMissing?C:R)*0.4))break;
+    const vals=o.res.map(k=>k?k.c:null),cs=o.res.map(k=>k?k.d:9),ps=o.cells;
+    if(rowsMissing){const f=o.side<0?'unshift':'push';a.grid[f](vals);a.cost[f](cs);a.pos[f](ps)}
+    else a.grid.forEach((row,r)=>{const f=o.side<0?'unshift':'push';row[f](vals[r]);a.cost[r][f](cs[r]);a.pos[r][f](ps[r])});
+  }
+  await w.setParameters({tessedit_pageseg_mode:'11'});
+}
+async function fixCells(w,a,col){
+  await squareUp(w,a,col);
+  const todo=[];a.grid.forEach((row,r)=>row.forEach((v,c)=>{if(!v||a.cost[r][c]>0)todo.push([r,c])}));
+  if(!todo.length)return;
+  await w.setParameters({tessedit_pageseg_mode:'7'});
+  let i=0;
+  for(const [r,c] of todo){
+    status(`Vérification des cases douteuses… ${++i}/${todo.length}`,i/todo.length);
+    const k=await readCell(w,col,a.pos[r][c][0],a.pos[r][c][1],a.pitch);
+    if(k&&k.d<a.cost[r][c]){a.grid[r][c]=k.c;a.cost[r][c]=k.d}
+  }
+  await w.setParameters({tessedit_pageseg_mode:'11'});
+  a.n=a.grid.flat().filter(Boolean).length;
+}
+async function runOCR(){
+  const w=await getWorker();let best=null,bs=null;
+  const sq=a=>a.seqs.length*10+a.seqs.flat().length;
+  for(const mode of ['std','hi']){
+    const {cv,scale,col}=prep(photo.img,mode);
+    status(mode==='std'?'Lecture des codes…':'Deuxième passe de lecture…',0);
+    const {data}=await w.recognize(cv);
+    const words=data.words||(data.blocks||[]).flatMap(b=>b.paragraphs.flatMap(p=>p.lines.flatMap(l=>l.words)));
+    const a=analyze(tokens(words));
+    if(!a)continue;
+    a.scale=scale;a.col=col;
+    if(!best||a.n>best.n)best=a;
+    if(!bs||sq(a)>sq(bs))bs=a;
+  }
+  if(best&&bs&&bs!==best&&bs.grid.length===best.grid.length)best.seqs=bs.seqs;
+  if(best)await fixCells(w,best,best.col);
+  return best;
+}
+async function handleFile(file){
+  if(!file)return;
+  try{
+    status('Ouverture de la photo…',null);
+    photo={img:await loadImg(file)};sample=false;renderAll();
+    const a=await runOCR();
+    if(!a){status("Je n'ai pas trouvé de grille. Rapproche-toi de l'écran, bien en face, sans reflet, ou corrige à la main ci-dessous.",null,true);return}
+    grid=a.grid;photo.pos=a.pos;photo.pitch=a.pitch;photo.scale=a.scale;
+    if(a.seqs.length){seqs=a.seqs;enabled=seqs.map(()=>true)}
+    const miss=grid.flat().filter(v=>!v).length;
+    renderAll();
+    status(`Grille ${grid.length}×${grid[0].length} lue`+(miss?`, ${miss} case${miss>1?'s':''} à compléter (en rouge)`:'')+`, ${a.seqs.length} séquence${a.seqs.length>1?'s':''} trouvée${a.seqs.length>1?'s':''}. Vérifie, puis suis le chemin.`,null,!!miss);
+    $('mxT').scrollIntoView({behavior:'smooth',block:'start'});
+  }catch(e){status('Erreur : '+e.message,null,true)}
+}
+
+// ---------- événements ----------
+$('camIn').onchange=e=>{handleFile(e.target.files[0]);e.target.value=''};
+$('galIn').onchange=e=>{handleFile(e.target.files[0]);e.target.value=''};
+$('phTog').onclick=()=>{showPath=!showPath;$('phTog').textContent=showPath?'Photo entière':'Chemin sur la matrice';drawPhoto()};
+$('phRe').onclick=async()=>{if(!photo)return;try{const a=await runOCR();if(a){grid=a.grid;photo.pos=a.pos;photo.pitch=a.pitch;photo.scale=a.scale;if(a.seqs.length){seqs=a.seqs;enabled=seqs.map(()=>true)}renderAll();status('Lecture refaite.',null)}else status('Toujours rien de lisible sur cette photo.',null,true)}catch(e){status('Erreur : '+e.message,null,true)}};
+$('mx').onclick=e=>{const b=e.target.closest('.cell');if(!b)return;
+  if(brush===null){status('Choisis d\'abord un code dans « Corriger », puis touche la case.',null);return}
+  grid[b.dataset.r][b.dataset.c]=brush==='??'?null:brush;sample=false;renderAll()};
+$('pal').onclick=e=>{const b=e.target.closest('button');if(!b)return;brush=brush===b.dataset.b?null:b.dataset.b;renderPal();renderMatrix()};
+$('seqs').onclick=e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;
+  if(d.tg!=null)enabled[d.tg]=enabled[d.tg]===false;
+  else if(d.s!=null)seqs[d.s].splice(+d.j,1);
+  else if(d.add!=null){if(!brush||brush==='??'){status('Choisis un code dans « Corriger » pour l\'ajouter à la séquence.',null);return}seqs[d.add].push(brush)}
+  else if(d.rm!=null){seqs.splice(+d.rm,1);enabled.splice(+d.rm,1)}
+  sample=false;renderAll()};
+$('addSeq').onclick=()=>{seqs.push([]);enabled.push(true);renderAll()};
+const setBuf=v=>{buffer=Math.max(2,Math.min(12,v));store.set('buffer',buffer);renderAll()};
+$('bufM').onclick=()=>setBuf(buffer-1);$('bufP').onclick=()=>setBuf(buffer+1);
+const resize=n=>{n=Math.max(3,Math.min(9,n));grid=Array.from({length:n},(_,r)=>Array.from({length:n},(_,c)=>grid[r]&&grid[r][c]!==undefined?grid[r][c]:null));if(photo)photo.pos=null;sample=false;renderAll()};
+$('szM').onclick=()=>resize(grid.length-1);$('szP').onclick=()=>resize(grid.length+1);
+$('clr').onclick=()=>{grid=grid.map(r=>r.map(()=>null));seqs=[[]];enabled=[true];photo=null;sample=false;renderAll()};
+renderPal();renderAll();
+window.__bs={crop,analyze,tokens,prep,solveBreach,handleFile,get state(){return{grid,seqs,sol}}};
+}
+</script>
+</body>
+</html>
