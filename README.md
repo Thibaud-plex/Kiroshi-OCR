@@ -20,6 +20,6 @@ Prends la grille en photo, la page lit les codes et te montre le chemin à suivr
 
 ## Contenu
 
-- `index.html` : la page (interface, lecture de la photo, calcul du chemin)
+- `index.html` : la page (interface, repérage de la grille, lecture des codes, calcul du chemin)
 - `tesseract.min.js`, `worker.min.js`, `worker-wrap.js`, `tesseract-core-*.wasm.js` : le module qui lit le texte sur la photo (Tesseract.js, licence Apache 2.0)
 - `eng-traineddata-b64.txt` : les données de lecture du module

@@ -248,7 +248,7 @@ function renderPath(){
   if(grid.flat().some(x=>!x)){}
   v.className=g?'':'bad';
   v.textContent=g?`${g} séquence${g>1?'s':''} sur ${n} en ${sol.path.length} case${sol.path.length>1?'s':''}`:'Aucune séquence possible avec ce tampon.';
-  $('path').innerHTML=sol.path.map(([r,c],i)=>`<li>${i+1}. ${grid[r][c]}<em>L${r+1} C${c+1}</em></li>`).join('');
+  $('path').innerHTML=sol.path.map(([r,c],i)=>`<li>${i+1}. ${grid[r][c]||'??'}<em>L${r+1} C${c+1}</em></li>`).join('');
 }
 function renderPal(){
   $('pal').innerHTML=CODES.concat(['??']).map(c=>`<button data-b="${c}" aria-pressed="${brush===c}">${c}</button>`).join('');
@@ -318,16 +318,41 @@ function parse(t){ // découpe "E9535BD" en codes valides (programmation dynamiq
     if(i+2<=n){const s=snap(t.substr(i,2));if(s&&s.d<=1&&dp[i]+s.d<dp[i+2]){dp[i+2]=dp[i]+s.d;bk[i+2]=[i,s]}}}
   const out=[];let i=n;while(i>0){const [j,s]=bk[i];if(s)out.unshift({i:j,c:s.c,d:s.d});i=j}
   return out}
-function tokens(words){
-  const out=[];
-  for(const w of words){
-    const t=(w.text||'').toUpperCase().replace(/[^0-9A-FS]/g,''),b=w.bbox;if(t.length<2)continue;
-    const cw=(b.x1-b.x0)/t.length;
-    for(const k of parse(t))out.push({code:k.c,cost:k.d,cx:b.x0+cw*(k.i+1),cy:(b.y0+b.y1)/2,h:b.y1-b.y0});
+// Détection de la matrice par composantes connexes (pur JS, sans DOM)
+function ccs(mask,W,H){ // mask: 1 = encre
+  // efface les longs traits (cadres, bandeaux) qui collent aux chiffres
+  const lim=Math.max(40,Math.round(Math.min(W,H)*0.035)),kill=new Uint8Array(W*H);
+  for(let y=0;y<H;y++){let s=-1;for(let x=0;x<=W;x++){const on=x<W&&mask[y*W+x];if(on&&s<0)s=x;if(!on&&s>=0){if(x-s>lim)for(let k=s;k<x;k++)kill[y*W+k]=1;s=-1}}}
+  for(let x=0;x<W;x++){let s=-1;for(let y=0;y<=H;y++){const on=y<H&&mask[y*W+x];if(on&&s<0)s=y;if(!on&&s>=0){if(y-s>lim)for(let k=s;k<y;k++)kill[k*W+x]=1;s=-1}}}
+  mask=mask.slice();for(let i=0;i<W*H;i++)if(kill[i])mask[i]=0;
+  const lab=new Int32Array(W*H),out=[],st=new Int32Array(W*H);
+  let id=0;
+  for(let i=0;i<W*H;i++){if(!mask[i]||lab[i])continue;id++;
+    let sp=0;st[sp++]=i;lab[i]=id;let x0=1e9,y0=1e9,x1=-1,y1=-1,n=0;
+    while(sp){const p=st[--sp],x=p%W,y=(p-x)/W;n++;if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;
+      for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const xx=x+dx,yy=y+dy;if(xx<0||yy<0||xx>=W||yy>=H)continue;const q=yy*W+xx;if(mask[q]&&!lab[q]){lab[q]=id;st[sp++]=q}}}
+    out.push({x0,y0,x1,y1,w:x1-x0+1,h:y1-y0+1,n});
   }
   return out;
 }
 const med=a=>{const s=a.slice().sort((x,y)=>x-y);return s.length?s[s.length>>1]:0};
+function codeBoxes(cc,W,H){
+  const minH=Math.max(6,Math.min(W,H)*0.006),maxH=Math.min(W,H)*0.08;
+  const g=cc.filter(c=>c.h>=minH&&c.h<=maxH&&c.n>=c.w*c.h*0.12&&c.n<=c.w*c.h*0.9);
+  const codes=[],used=new Set();
+  const glyph=g.filter(c=>c.w/c.h>=0.15&&c.w/c.h<1.15).sort((a,b)=>a.x0-b.x0);
+  for(const c of g)if(c.w/c.h>=1.15&&c.w/c.h<=2.6)codes.push(mk([c]));
+  for(let i=0;i<glyph.length;i++){const a=glyph[i];if(used.has(a))continue;
+    let best=null;
+    for(let j=i+1;j<glyph.length;j++){const b=glyph[j];if(b.x0-a.x1>0.8*a.h)break;if(used.has(b))continue;
+      if(Math.abs((a.y0+a.y1)-(b.y0+b.y1))/2>0.25*a.h||Math.abs(a.h-b.h)>0.3*a.h||b.x0-a.x1<-0.15*a.h)continue;
+      if(!best||b.x0<best.x0)best=b}
+    if(best){used.add(a);used.add(best);codes.push(mk([a,best]))}
+  }
+  for(const a of glyph)if(!used.has(a)&&a.w/a.h>=0.8)codes.push(mk([a]));
+  return codes;
+  function mk(p){const x0=Math.min(...p.map(c=>c.x0)),x1=Math.max(...p.map(c=>c.x1)),y0=Math.min(...p.map(c=>c.y0)),y1=Math.max(...p.map(c=>c.y1));return{x0,x1,y0,y1,w:x1-x0+1,h:y1-y0+1,cx:(x0+x1)/2,cy:(y0+y1)/2}}
+}
 function clus(items,key,tol){const s=items.slice().sort((a,b)=>a[key]-b[key]),g=[];for(const it of s){const l=g[g.length-1];if(l&&it[key]-l.m<=tol){l.a.push(it);l.m=l.a.reduce((q,o)=>q+o[key],0)/l.a.length}else g.push({a:[it],m:it[key]})}return g}
 function regular(gs){
   while(gs.length>2){const d=gs.slice(1).map((g,i)=>g.m-gs[i].m),m=med(d);
@@ -337,45 +362,53 @@ function regular(gs){
   d.forEach((x,i)=>{const k=Math.round(x/m);for(let j=1;j<k;j++)out.push(gs[i].m+x*j/k);out.push(gs[i+1].m)});
   return out;
 }
-function analyze(toks){
-  const strong=toks.filter(t=>t.cost<=0.5);if(strong.length<6)return null;
-  const h=med(strong.map(t=>t.h));
-  let cols=clus(strong,'cx',h*0.9);if(cols.length<3)return null;
-  let left=cols,right=[];
-  if(cols.length>=3){const d=cols.slice(1).map((g,i)=>g.m-cols[i].m),m=med(d);let gi=0;d.forEach((x,i)=>{if(x>d[gi])gi=i});
-    if(d[gi]>1.8*m&&d[gi]>3*h){left=cols.slice(0,gi+1);right=cols.slice(gi+1)}}
-  const cnt=g=>g.reduce((s,c)=>s+c.a.length,0);
-  if(cnt(right)>cnt(left)){left=right;right=[]}
+function findGrid(codes){
+  // candidats : codes alignés en ligne ET en colonne avec au moins 2 voisins de même taille
+  const mates=(c,o,ax)=>o!==c&&Math.abs(o.h-c.h)<0.25*c.h&&(ax?Math.abs(o.cy-c.cy)<0.35*c.h:Math.abs(o.cx-c.cx)<0.6*c.h);
+  let cand=codes.filter(c=>codes.filter(o=>mates(c,o,1)).length>=2&&codes.filter(o=>mates(c,o,0)).length>=2);
+  if(cand.length<6)return null;
+  // taille dominante, en favorisant les grands textes
+  let bestH=0,bs=-1;for(const c of cand){let s=0;for(const o of cand)if(Math.abs(o.h-c.h)<0.2*c.h)s+=o.h*o.h;if(s>bs){bs=s;bestH=c.h}}
+  const Hh=bestH;cand=cand.filter(c=>Math.abs(c.h-Hh)<0.25*Hh);
+  let cols=clus(cand,'cx',0.7*Hh).filter(c=>c.a.length>=2);
+  if(cols.length<3)return null;
+  let left=cols;
+  {const d=cols.slice(1).map((g,i)=>g.m-cols[i].m),m=med(d);
+   // découpe aux grands trous, garde le bloc avec le plus de codes
+   const blocks=[[cols[0]]];d.forEach((x,i)=>{if(x>1.8*m&&x>3*Hh)blocks.push([]);blocks[blocks.length-1].push(cols[i+1])});
+   const cnt=b=>b.reduce((s,c)=>s+c.a.length,0);left=blocks.sort((a,b)=>cnt(b)-cnt(a))[0]}
   const mxC=Math.max(...left.map(c=>c.a.length));
   left=left.filter(c=>c.a.length>=Math.max(2,Math.ceil(mxC*0.4)));
-  const colM=regular(left);
   const mt=left.flatMap(c=>c.a);
-  let rows=clus(mt,'cy',h*0.7);
-  rows=rows.filter(r=>r.a.length>=Math.max(2,Math.ceil(colM.length*0.4)));
-  const rowM=regular(rows);
+  let rows=clus(mt,'cy',0.6*Hh).filter(r=>r.a.length>=Math.max(2,Math.ceil(left.length*0.4)));
+  // garde le bloc de lignes le plus fourni (sépare d'éventuelles lignes parasites)
+  {const d=rows.slice(1).map((g,i)=>g.m-rows[i].m),m=med(d);const blocks=[[rows[0]]];d.forEach((x,i)=>{if(x>1.8*m)blocks.push([]);blocks[blocks.length-1].push(rows[i+1])});
+   const cnt=b=>b.reduce((s,c)=>s+c.a.length,0);rows=blocks.sort((a,b)=>cnt(b)-cnt(a))[0]}
+  const colM=regular(left),rowM=regular(rows);
   if(colM.length<3||rowM.length<3)return null;
   const pitch=med([...colM.slice(1).map((v,i)=>v-colM[i]),...rowM.slice(1).map((v,i)=>v-rowM[i])]);
-  const near=(arr,v)=>{let bi=0;arr.forEach((a,i)=>{if(Math.abs(a-v)<Math.abs(arr[bi]-v))bi=i});return Math.abs(arr[bi]-v)<pitch*0.45?bi:-1};
-  const g=rowM.map(()=>colM.map(()=>null)),gc=rowM.map(()=>colM.map(()=>9));
-  for(const t of toks){const r=near(rowM,t.cy),c=near(colM,t.cx);if(r<0||c<0)continue;if(t.cost<gc[r][c]){g[r][c]=t.code;gc[r][c]=t.cost}}
-  const pos=rowM.map(y=>colM.map(x=>[x,y]));
-  // séquences : à droite de la matrice
-  const xr=colM[colM.length-1]+pitch*0.8,top=rowM[0]-pitch*2.5,bot=rowM[rowM.length-1]+pitch;
-  const st=toks.filter(t=>t.cost<=0.8).filter(t=>t.cx>xr&&t.cy>top&&t.cy<bot);
-  const sq=[];
-  for(const r of clus(st,'cy',h*0.6)){
-    const a=r.a.sort((p,q)=>p.cx-q.cx),gp=a.slice(1).map((t,i)=>t.cx-a[i].cx),lim=Math.max(3.2*h,2.2*Math.min(...gp));let seg=[a[0]];
-    for(let i=1;i<a.length;i++){if(a[i].cx-a[i-1].cx>lim)break;seg.push(a[i])}
-    const mc=seg.reduce((q,t)=>q+t.cost,0)/seg.length;
-    if(seg.length>=2&&seg.length<=6&&mc<=0.5)sq.push(seg.map(t=>t.code));
+  const near=(arr,v)=>{let bi=0;arr.forEach((a,i)=>{if(Math.abs(a-v)<Math.abs(arr[bi]-v))bi=i});return Math.abs(arr[bi]-v)<pitch*0.4?bi:-1};
+  const cell=rowM.map(()=>colM.map(()=>null));
+  for(const c of codes){if(Math.abs(c.h-Hh)>0.35*Hh)continue;const r=near(rowM,c.cy),k=near(colM,c.cx);if(r<0||k<0)continue;
+    const cur=cell[r][k],dd=Math.hypot(c.cx-colM[k],c.cy-rowM[r]);if(!cur||dd<Math.hypot(cur.cx-colM[k],cur.cy-rowM[r]))cell[r][k]=c}
+  // séquences : codes de même taille à droite de la matrice
+  const xr=colM[colM.length-1]+pitch*0.9,top=rowM[0]-pitch*1.2,bot=rowM[rowM.length-1]+pitch*0.5;
+  const st=codes.filter(c=>c.cx>xr&&c.cy>top&&c.cy<bot&&Math.abs(c.h-Hh)<0.3*Hh);
+  const seqs=[];
+  for(const r of clus(st,'cy',0.5*Hh)){
+    const a=r.a.sort((p,q)=>p.cx-q.cx);let seg=[a[0]];
+    for(let i=1;i<a.length;i++){if(a[i].cx-a[i-1].cx>3*Hh){if(seg.length>=2)break;seg=[a[i]];continue}seg.push(a[i])}
+    if(seg.length>=1&&seg.length<=6)seqs.push(seg);
   }
-  return{grid:g,cost:gc,pos,pitch,seqs:sq.slice(0,5),n:g.flat().filter(Boolean).length};
+  return{rowM,colM,pitch,H:Hh,cell,seqs};
 }
+
+
 function crop(col,cx,cy,w,h){ // découpe une case, seuil d'Otsu local, texte noir sur blanc
   const W=col.width,x0=Math.max(0,Math.round(cx-w/2)),y0=Math.max(0,Math.round(cy-h/2)),x1=Math.min(W,Math.round(cx+w/2)),y1=Math.min(col.height,Math.round(cy+h/2));
   const cw=x1-x0,ch=y1-y0;if(cw<4||ch<4)return null;
   const L=new Float32Array(cw*ch),hist=new Array(256).fill(0);
-  for(let y=0;y<ch;y++)for(let x=0;x<cw;x++){const o=((y0+y)*W+x0+x)*4,p=col.data,v=Math.max(p[o],p[o+1],p[o+2]);L[y*cw+x]=v;hist[v|0]++}
+  for(let y=0;y<ch;y++)for(let x=0;x<cw;x++){const o=((y0+y)*W+x0+x)*4,p=col.data,v=Math.max(p[o],p[o+1]);L[y*cw+x]=v;hist[v|0]++}
   let sum=0;for(let i=0;i<256;i++)sum+=i*hist[i];let sB=0,wB=0,bt=0,bv=-1;const N=cw*ch;
   for(let i=0;i<256;i++){wB+=hist[i];if(!wB)continue;const wF=N-wB;if(!wF)break;sB+=i*hist[i];const mB=sB/wB,mF=(sum-sB)/wF,v=wB*wF*(mB-mF)**2;if(v>bv){bv=v;bt=i}}
   const k=Math.max(1,72/ch),pad=16,cv=document.createElement('canvas');cv.width=Math.round(cw*k)+pad*2;cv.height=Math.round(ch*k)+pad*2;
@@ -390,7 +423,7 @@ async function readCell(w,col,cx,cy,pitch){
     const cv=crop(col,cx,cy+dy*pitch,pitch*fw,pitch*fh);if(!cv)continue;
     const {data}=await w.recognize(cv);
     const k=parse((data.text||'').toUpperCase().replace(/[^0-9A-FS]/g,''));
-    if(k.length===1&&k[0].d<=1&&(!best||k[0].d<best.d))best=k[0];
+    if(k.length===1&&k[0].d<=0.8&&(!best||k[0].d<best.d))best=k[0];
     if(best&&best.d===0)break;
   }
   return best;
@@ -402,50 +435,150 @@ async function squareUp(w,a,col){ // les grilles du jeu sont carrées : retrouve
     const rowsMissing=R<C,opts=[];
     for(const side of [-1,1]){
       const cells=[];
-      if(rowsMissing){const y=side<0?a.pos[0][0][1]-a.pitch:a.pos[R-1][0][1]+a.pitch;if(y<a.pitch*0.3||y>col.height-a.pitch*0.3)continue;for(let c=0;c<C;c++)cells.push([a.pos[0][c][0],y])}
-      else{const x=side<0?a.pos[0][0][0]-a.pitch:a.pos[0][C-1][0]+a.pitch;if(x<a.pitch*0.3||x>col.width-a.pitch*0.3)continue;for(let r=0;r<R;r++)cells.push([x,a.pos[r][0][1]])}
+      if(rowsMissing){const rr=side<0?-1:R;for(let c=0;c<C;c++)cells.push(a.fit(rr-a.dr,c-a.dc));if(cells.some(([x,y])=>y<a.pitch*0.3||y>col.height-a.pitch*0.3))continue}
+      else{const cc2=side<0?-1:C;for(let r=0;r<R;r++)cells.push(a.fit(r-a.dr,cc2-a.dc));if(cells.some(([x,y])=>x<a.pitch*0.3||x>col.width-a.pitch*0.3))continue}
       const res=[];for(const [x,y] of cells){status('Recherche d\'une ligne manquante…',null);res.push(await readCell(w,col,x,y,a.pitch))}
       opts.push({side,cells,res,n:res.filter(Boolean).length});
     }
     opts.sort((p,q)=>q.n-p.n);const o=opts[0];
     if(!o||o.n<Math.ceil((rowsMissing?C:R)*0.4))break;
-    const vals=o.res.map(k=>k?k.c:null),cs=o.res.map(k=>k?k.d:9),ps=o.cells;
-    if(rowsMissing){const f=o.side<0?'unshift':'push';a.grid[f](vals);a.cost[f](cs);a.pos[f](ps)}
-    else a.grid.forEach((row,r)=>{const f=o.side<0?'unshift':'push';row[f](vals[r]);a.cost[r][f](cs[r]);a.pos[r][f](ps[r])});
+    const vals=o.res.map(k=>k?k.c:null),cs=o.res.map(k=>k?k.d:9),ps=o.cells,sg=ps.map(([x,y])=>{const cv=crop(col,x,y,a.pitch*0.9,a.pitch*0.62);return cv&&sig(cv)});
+    if(rowsMissing){const f=o.side<0?'unshift':'push';a.grid[f](vals);a.cost[f](cs);a.pos[f](ps);a.sig[f](sg);if(o.side<0)a.dr++}
+    else a.grid.forEach((row,r)=>{const f=o.side<0?'unshift':'push';row[f](vals[r]);a.cost[r][f](cs[r]);a.pos[r][f](ps[r]);a.sig[r][f](sg[r])});if(o.side<0)a.dc++;
   }
   await w.setParameters({tessedit_pageseg_mode:'11'});
 }
-async function fixCells(w,a,col){
-  await squareUp(w,a,col);
-  const todo=[];a.grid.forEach((row,r)=>row.forEach((v,c)=>{if(!v||a.cost[r][c]>0)todo.push([r,c])}));
-  if(!todo.length)return;
-  await w.setParameters({tessedit_pageseg_mode:'7'});
-  let i=0;
-  for(const [r,c] of todo){
-    status(`Vérification des cases douteuses… ${++i}/${todo.length}`,i/todo.length);
-    const k=await readCell(w,col,a.pos[r][c][0],a.pos[r][c][1],a.pitch);
-    if(k&&k.d<a.cost[r][c]){a.grid[r][c]=k.c;a.cost[r][c]=k.d}
+function sig(cv){ // empreinte visuelle d'un code : encre recadrée, 24×12, floutée, normalisée
+  const x=cv.getContext('2d',{willReadFrequently:true}),W=cv.width,H=cv.height,d=x.getImageData(0,0,W,H).data,m=new Uint8Array(W*H);
+  for(let i=0;i<W*H;i++)m[i]=d[i*4]<128?1:0;
+  const lab=new Int32Array(W*H),st=new Int32Array(W*H),box=[];let id=0;
+  for(let i=0;i<W*H;i++){if(!m[i]||lab[i])continue;id++;let sp=0,y0=1e9,y1=-1,x0=1e9,x1=-1;st[sp++]=i;lab[i]=id;
+    while(sp){const p=st[--sp],px=p%W,py=(p-px)/W;if(px<x0)x0=px;if(px>x1)x1=px;if(py<y0)y0=py;if(py>y1)y1=py;
+      for(const q of [p-1,p+1,p-W,p+W]){if(q<0||q>=W*H||!m[q]||lab[q])continue;if((q===p-1&&px===0)||(q===p+1&&px===W-1))continue;lab[q]=id;st[sp++]=q}}
+    box[id]={x0,x1,y0,y1,h:y1-y0+1}}
+  if(!id)return null;
+  const mh=Math.max(...box.slice(1).map(b=>b.h)),keep=new Uint8Array(id+1);let X0=W,X1=-1,Y0=H,Y1=-1;
+  for(let k=1;k<=id;k++){const b=box[k];if(b.h>0.5*mh){keep[k]=1;X0=Math.min(X0,b.x0);X1=Math.max(X1,b.x1);Y0=Math.min(Y0,b.y0);Y1=Math.max(Y1,b.y1)}}
+  const GW=24,GH=12,g=new Float32Array(GW*GH),bw=(X1-X0+1)/GW,bh=(Y1-Y0+1)/GH;
+  for(let r=0;r<GH;r++)for(let c=0;c<GW;c++){let s=0,n=0;
+    for(let yy=Math.floor(Y0+r*bh);yy<Math.ceil(Y0+(r+1)*bh);yy++)for(let xx=Math.floor(X0+c*bw);xx<Math.ceil(X0+(c+1)*bw);xx++){n++;const q=yy*W+xx;if(keep[lab[q]])s++}
+    g[r*GW+c]=n?s/n:0}
+  const o=new Float32Array(GW*GH);let mean=0;
+  for(let r=0;r<GH;r++)for(let c=0;c<GW;c++){let s=0,n=0;for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const rr=r+dy,cc2=c+dx;if(rr<0||cc2<0||rr>=GH||cc2>=GW)continue;const wt=(2-Math.abs(dx))*(2-Math.abs(dy));s+=g[rr*GW+cc2]*wt;n+=wt}o[r*GW+c]=s/n;mean+=s/n}
+  mean/=o.length;let nn=0;for(let i=0;i<o.length;i++){o[i]-=mean;nn+=o[i]*o[i]}nn=Math.sqrt(nn)||1;for(let i=0;i<o.length;i++)o[i]/=nn;
+  return o;
+}
+const dist=(a,b)=>{let s=0;for(let i=0;i<a.length;i++)s+=a[i]*b[i];return 1-s};
+function vote(items){ // chaque code vote pour ses voisins qui lui ressemblent : corrige les erreurs de lecture isolées
+  const W=d=>d==null?0:d===0?1.5:d<=0.4?0.9:0.3;
+  const nb=items.map((it,i)=>it.s?items.map((o,j)=>j!==i&&o.s?[dist(it.s,o.s),j]:null).filter(Boolean).sort((p,q)=>p[0]-q[0]).slice(0,5).filter(p=>p[0]<0.3):[]);
+  let lab=items.map(it=>it.k?{c:it.k.c,w:W(it.k.d)}:null);
+  for(let pass=0;pass<2;pass++){
+    lab=items.map((it,i)=>{const v={};if(it.k)v[it.k.c]=(v[it.k.c]||0)+W(it.k.d);
+      for(const [d,j] of nb[i]){const l=lab[j];if(l)v[l.c]=(v[l.c]||0)+l.w*(1-d/0.3)}
+      const ks=Object.keys(v).sort((p,q)=>v[q]-v[p]);return ks.length&&v[ks[0]]>0.25?{c:ks[0],w:Math.min(1.5,v[ks[0]]-(v[ks[1]]||0)),best:nb[i][0]?nb[i][0][0]:1}:null});
   }
-  await w.setParameters({tessedit_pageseg_mode:'11'});
-  a.n=a.grid.flat().filter(Boolean).length;
+  return lab;
+}
+async function readSeqs(w,col,g,refs){
+  // les séquences sont alignées à gauche sur des colonnes régulières : on lit chaque emplacement
+  const Hh=g.H;let rows=g.seqs.filter(r=>r.length);if(!rows.length)return[];
+  // colonne de départ : celle où commencent le plus de lignes
+  const starts=clus(rows.map(r=>({x:Math.min(...r.map(c=>c.x0))})),'x',0.6*Hh).sort((p,q)=>q.a.length-p.a.length);
+  const left=starts[0].m;
+  const good=rows.filter(r=>Math.abs(Math.min(...r.map(c=>c.x0))-left)<0.7*Hh);
+  const gy=good.map(r=>r[0].cy).sort((p,q)=>p-q),rs=gy.length>1?med(gy.slice(1).map((v,i)=>v-gy[i])):2.5*Hh;
+  const y0=gy[0]-1.3*rs,y1=gy[gy.length-1]+1.3*rs;
+  rows=rows.filter(r=>{const mx=Math.min(...r.map(c=>c.x0));return good.includes(r)||(r[0].cy>y0&&r[0].cy<y1&&mx>left-0.7*Hh&&mx<left+4*Hh)});
+  const gaps=[];for(const r of rows){const xs=r.map(c=>c.x0).sort((p,q)=>p-q);for(let i=1;i<xs.length;i++)if(xs[i]-xs[i-1]>0.8*Hh)gaps.push(xs[i]-xs[i-1])}
+  let sp=gaps.length?Math.min(...gaps):1.7*Hh;
+  if(gaps.length){const f=gaps.map(gp=>gp/Math.max(1,Math.round(gp/sp)));sp=med(f)}
+  const cw=Math.min(med(rows.flat().map(c=>c.w).filter(v=>v<1.4*Hh))||Hh,1.25*Hh);
+  const slots=[0,1,2,3,4,5].map(k=>left+cw/2+k*sp);
+  // lignes à sonder : régulièrement espacées, calées sur les lignes trouvées
+  const ys=[...new Set(g.seqs.filter(r=>r.length).map(r=>r[0].cy).filter(y=>y>y0-rs&&y<y1+rs))].sort((p,q)=>p-q),dy=ys.slice(1).map((v,i)=>v-ys[i]).filter(d=>d>1.2*Hh);
+  let rsp=dy.length?Math.min(...dy):2.5*Hh;if(dy.length)rsp=med(dy.map(d=>d/Math.max(1,Math.round(d/rsp))));
+  const probes=[];for(let y=gy[0];y<=gy[gy.length-1]+rsp*1.05&&probes.length<6;y+=rsp){const near=rows.find(r=>Math.abs(r[0].cy-y)<0.4*rsp);probes.push(near?near.reduce((q,c)=>q+c.cy,0)/near.length:y);if(near)y=probes[probes.length-1]}
+  const out=[];
+  for(const cy of probes){
+    const codes=[];let cost=0;
+    for(const x of slots){
+      if(x>col.width-Hh*0.5)break;
+      const k=await readCell(w,col,x,cy,sp*1.05),cv=crop(col,x,cy,sp*0.95,sp*0.62),sg=cv&&sig(cv);
+      const pool=refs.concat([{k,s:sg}]),l=vote(pool)[pool.length-1];
+      const ok=l&&l.best<0.28?l.c:(k&&k.d<=0.4?k.c:null);
+      if(!ok)break;codes.push(ok);cost+=ok===(k&&k.c)?k.d:0.2;
+    }
+    if(codes.length>=2&&cost/codes.length<=0.5&&!out.some(q=>q.join()===codes.join()))out.push(codes);
+  }
+  const res=out.slice(0,5);res.meta={left,firstY:probes[0],rsp};
+  return res;
+}
+// compte les cases vides du tampon (carrés pointillés au-dessus des séquences)
+function bufferCount(mask,W,H,g,left,firstY,rsp){
+  const Hh=g.H,x0=Math.max(0,Math.round(left-1.5*Hh)),x1=Math.min(W-1,Math.round(left+22*Hh)),y0=Math.max(0,Math.round(firstY-6*rsp)),y1=Math.round(firstY-0.6*rsp);
+  if(y1<=y0)return 0;
+  // lignes de l'encre courtes uniquement (supprime cadres)
+  const lim=Math.max(20,Hh*1.2);
+  const sub=(x,y)=>mask[y*W+x];
+  const bh=Math.max(4,Math.round(Hh*0.45));let best=null;
+  for(let ya=y0;ya+bh<y1;ya+=2){
+    const col=[];for(let x=x0;x<=x1;x++){let n=0;for(let y=ya;y<ya+bh;y++)n+=sub(x,y);col.push(n)}
+    const runs=[];let st=-1;for(let i=0;i<=col.length;i++){const z=i<col.length&&col[i]===0;if(z&&st<0)st=i;if(!z&&st>=0){runs.push([st,i-st]);st=-1}}
+    const inner=runs.filter(r=>r[0]>0&&r[0]+r[1]<col.length&&r[1]>=0.35*Hh&&r[1]<=2*Hh);
+    if(inner.length<3)continue;
+    const mw=med(inner.map(r=>r[1])),ok=inner.filter(r=>Math.abs(r[1]-mw)<0.25*mw),cs=ok.map(r=>r[0]+r[1]/2);
+    const ds=cs.slice(1).map((v,i)=>v-cs[i]),pt=med(ds);let chain=1,bestChain=1;
+    for(const d of ds){chain=Math.abs(d-pt)<0.15*pt&&d<3*Hh?chain+1:1;bestChain=Math.max(bestChain,chain)}
+    if(!best||bestChain>best.n)best={n:bestChain,ya};
+  }
+  return best&&best.n>=3&&best.n<=12?best.n:0;
+}
+function fitGrid(g){ // grille légèrement tournée ou en perspective : ajuste x et y sur (ligne, colonne)
+  const P=[];g.cell.forEach((row,r)=>row.forEach((b,c)=>{if(b&&b.w<=1.5*g.H)P.push([r,c,b.cx,b.cy])}));
+  const N=P.length>=8?4:3,solve=k=>{const M=[...Array(N)].map(()=>Array(N).fill(0)),v=Array(N).fill(0);for(const p of P){const f=[1,p[1],p[0],p[0]*p[1]].slice(0,N);for(let i=0;i<N;i++){v[i]+=f[i]*p[k];for(let j=0;j<N;j++)M[i][j]+=f[i]*f[j]}}
+    for(let i=0;i<N;i++){let mx=i;for(let j=i+1;j<N;j++)if(Math.abs(M[j][i])>Math.abs(M[mx][i]))mx=j;[M[i],M[mx]]=[M[mx],M[i]];[v[i],v[mx]]=[v[mx],v[i]];if(Math.abs(M[i][i])<1e-9)return null;
+      for(let j=0;j<N;j++)if(j!==i){const t=M[j][i]/M[i][i];for(let q=0;q<N;q++)M[j][q]-=t*M[i][q];v[j]-=t*v[i]}}
+    return v.map((x,i)=>x/M[i][i])};
+  const X=P.length>=4&&solve(2),Y=P.length>=4&&solve(3);
+  if(!X||!Y)return(r,c)=>[g.colM[Math.max(0,Math.min(g.colM.length-1,c))]+(c<0?-g.pitch:c>=g.colM.length?(c-g.colM.length+1)*g.pitch:0),g.rowM[Math.max(0,Math.min(g.rowM.length-1,r))]+(r<0?-g.pitch:r>=g.rowM.length?(r-g.rowM.length+1)*g.pitch:0)];
+  return(r,c)=>[X[0]+X[1]*c+X[2]*r+(X[3]||0)*r*c,Y[0]+Y[1]*c+Y[2]*r+(Y[3]||0)*r*c];
 }
 async function runOCR(){
-  const w=await getWorker();let best=null,bs=null;
-  const sq=a=>a.seqs.length*10+a.seqs.flat().length;
+  const w=await getWorker();let a=null;
   for(const mode of ['std','hi']){
+    status('Recherche de la grille…',null);
     const {cv,scale,col}=prep(photo.img,mode);
-    status(mode==='std'?'Lecture des codes…':'Deuxième passe de lecture…',0);
-    const {data}=await w.recognize(cv);
-    const words=data.words||(data.blocks||[]).flatMap(b=>b.paragraphs.flatMap(p=>p.lines.flatMap(l=>l.words)));
-    const a=analyze(tokens(words));
-    if(!a)continue;
-    a.scale=scale;a.col=col;
-    if(!best||a.n>best.n)best=a;
-    if(!bs||sq(a)>sq(bs))bs=a;
+    const ctx=cv.getContext('2d'),im=ctx.getImageData(0,0,cv.width,cv.height).data,mask=new Uint8Array(cv.width*cv.height);
+    for(let i=0;i<mask.length;i++)mask[i]=im[i*4]<128?1:0;
+    const g=findGrid(codeBoxes(ccs(mask,cv.width,cv.height),cv.width,cv.height));
+    if(!g)continue;
+    const fit=fitGrid(g);
+    a={mask,mw:cv.width,mh:cv.height,g,scale,col,pitch:g.pitch,H:g.H,fit,dr:0,dc:0,grid:g.rowM.map(()=>g.colM.map(()=>null)),cost:g.rowM.map(()=>g.colM.map(()=>9)),
+       pos:g.rowM.map((y,r)=>g.colM.map((x,c)=>{const b=g.cell[r][c],f=fit(r,c);return b&&b.w<=1.5*g.H&&Math.hypot(b.cx-f[0],b.cy-f[1])<0.12*g.pitch?[b.cx,b.cy]:f})),sig:g.rowM.map(()=>g.colM.map(()=>null))};
+    break;
   }
-  if(best&&bs&&bs!==best&&bs.grid.length===best.grid.length)best.seqs=bs.seqs;
-  if(best)await fixCells(w,best,best.col);
-  return best;
+  if(!a)return null;
+  const col=a.col;
+  await w.setParameters({tessedit_pageseg_mode:'7'});
+  const R=a.grid.length,C=a.grid[0].length;let i=0;
+  for(let r=0;r<R;r++)for(let c=0;c<C;c++){
+    status(`Lecture des codes… ${++i}/${R*C}`,i/(R*C));
+    const k=await readCell(w,col,a.pos[r][c][0],a.pos[r][c][1],a.pitch);
+    if(k){a.grid[r][c]=k.c;a.cost[r][c]=k.d}
+    const cv=crop(col,a.pos[r][c][0],a.pos[r][c][1],a.pitch*0.9,a.pitch*0.62);a.sig[r][c]=cv&&sig(cv);
+  }
+  await squareUp(w,a,col);
+  const items=[];a.grid.forEach((row,r)=>row.forEach((v,c)=>items.push({r,c,k:v?{c:v,d:a.cost[r][c]}:null,s:a.sig[r]&&a.sig[r][c]})));
+  a.items=items;
+  vote(items).forEach((l,i)=>{const it=items[i];if(!l)return;if(a.grid[it.r][it.c]!==l.c){a.grid[it.r][it.c]=l.c;a.cost[it.r][it.c]=0.2}});
+  status('Lecture des séquences…',null);
+  await w.setParameters({tessedit_pageseg_mode:'7'});
+  const sq=await readSeqs(w,col,a.g,a.items.map(it=>({k:a.grid[it.r][it.c]?{c:a.grid[it.r][it.c],d:a.cost[it.r][it.c]===0?0:0.4}:null,s:it.s})));
+  a.seqs=sq;a.buffer=sq.meta?bufferCount(a.mask,a.mw,a.mh,a.g,sq.meta.left,sq.meta.firstY,sq.meta.rsp):0;
+  await w.setParameters({tessedit_pageseg_mode:'11'});
+  a.n=a.grid.flat().filter(Boolean).length;
+  return a;
 }
 async function handleFile(file){
   if(!file)return;
@@ -456,9 +589,10 @@ async function handleFile(file){
     if(!a){status("Je n'ai pas trouvé de grille. Rapproche-toi de l'écran, bien en face, sans reflet, ou corrige à la main ci-dessous.",null,true);return}
     grid=a.grid;photo.pos=a.pos;photo.pitch=a.pitch;photo.scale=a.scale;
     if(a.seqs.length){seqs=a.seqs;enabled=seqs.map(()=>true)}
+    if(a.buffer){buffer=a.buffer;store.set('buffer',buffer)}
     const miss=grid.flat().filter(v=>!v).length;
     renderAll();
-    status(`Grille ${grid.length}×${grid[0].length} lue`+(miss?`, ${miss} case${miss>1?'s':''} à compléter (en rouge)`:'')+`, ${a.seqs.length} séquence${a.seqs.length>1?'s':''} trouvée${a.seqs.length>1?'s':''}. Vérifie, puis suis le chemin.`,null,!!miss);
+    status(`Grille ${grid.length}×${grid[0].length} lue`+(miss?`, ${miss} case${miss>1?'s':''} à compléter (en rouge)`:'')+`, ${a.seqs.length} séquence${a.seqs.length>1?'s':''} trouvée${a.seqs.length>1?'s':''}`+(a.buffer?`, tampon de ${a.buffer} cases`:', tampon non détecté (règle-le à la main)')+`. Vérifie, puis suis le chemin.`,null,!!miss);
     $('mxT').scrollIntoView({behavior:'smooth',block:'start'});
   }catch(e){status('Erreur : '+e.message,null,true)}
 }
@@ -467,7 +601,7 @@ async function handleFile(file){
 $('camIn').onchange=e=>{handleFile(e.target.files[0]);e.target.value=''};
 $('galIn').onchange=e=>{handleFile(e.target.files[0]);e.target.value=''};
 $('phTog').onclick=()=>{showPath=!showPath;$('phTog').textContent=showPath?'Photo entière':'Chemin sur la matrice';drawPhoto()};
-$('phRe').onclick=async()=>{if(!photo)return;try{const a=await runOCR();if(a){grid=a.grid;photo.pos=a.pos;photo.pitch=a.pitch;photo.scale=a.scale;if(a.seqs.length){seqs=a.seqs;enabled=seqs.map(()=>true)}renderAll();status('Lecture refaite.',null)}else status('Toujours rien de lisible sur cette photo.',null,true)}catch(e){status('Erreur : '+e.message,null,true)}};
+$('phRe').onclick=async()=>{if(!photo)return;try{const a=await runOCR();if(a){grid=a.grid;photo.pos=a.pos;photo.pitch=a.pitch;photo.scale=a.scale;if(a.seqs.length){seqs=a.seqs;enabled=seqs.map(()=>true)}if(a.buffer){buffer=a.buffer;store.set('buffer',buffer)}renderAll();status('Lecture refaite.',null)}else status('Toujours rien de lisible sur cette photo.',null,true)}catch(e){status('Erreur : '+e.message,null,true)}};
 $('mx').onclick=e=>{const b=e.target.closest('.cell');if(!b)return;
   if(brush===null){status('Choisis d\'abord un code dans « Corriger », puis touche la case.',null);return}
   grid[b.dataset.r][b.dataset.c]=brush==='??'?null:brush;sample=false;renderAll()};
@@ -485,7 +619,7 @@ const resize=n=>{n=Math.max(3,Math.min(9,n));grid=Array.from({length:n},(_,r)=>A
 $('szM').onclick=()=>resize(grid.length-1);$('szP').onclick=()=>resize(grid.length+1);
 $('clr').onclick=()=>{grid=grid.map(r=>r.map(()=>null));seqs=[[]];enabled=[true];photo=null;sample=false;renderAll()};
 renderPal();renderAll();
-window.__bs={crop,analyze,tokens,prep,solveBreach,handleFile,get state(){return{grid,seqs,sol}}};
+window.__bs={crop,ccs,codeBoxes,findGrid,prep,solveBreach,handleFile,get state(){return{grid,seqs,sol}}};
 }
 </script>
 </body>
