@@ -368,8 +368,9 @@ function findGrid(codes){
   let cand=codes.filter(c=>codes.filter(o=>mates(c,o,1)).length>=2&&codes.filter(o=>mates(c,o,0)).length>=2);
   if(cand.length<6)return null;
   // taille dominante, en favorisant les grands textes
-  let bestH=0,bs=-1;for(const c of cand){let s=0;for(const o of cand)if(Math.abs(o.h-c.h)<0.2*c.h)s+=o.h*o.h;if(s>bs){bs=s;bestH=c.h}}
-  const Hh=bestH;cand=cand.filter(c=>Math.abs(c.h-Hh)<0.25*Hh);
+  let bestH=0,bs=-1;for(const c of cand){let n=0,s=0;for(const o of cand)if(Math.abs(o.h-c.h)<0.12*c.h){n++;s+=o.h**3}if(n>=6&&s>bs){bs=s;bestH=c.h}}
+  if(!bestH)return null;
+  const Hh=bestH;cand=cand.filter(c=>Math.abs(c.h-Hh)<0.18*Hh);
   let cols=clus(cand,'cx',0.7*Hh).filter(c=>c.a.length>=2);
   if(cols.length<3)return null;
   let left=cols;
@@ -384,6 +385,19 @@ function findGrid(codes){
   // garde le bloc de lignes le plus fourni (sépare d'éventuelles lignes parasites)
   {const d=rows.slice(1).map((g,i)=>g.m-rows[i].m),m=med(d);const blocks=[[rows[0]]];d.forEach((x,i)=>{if(x>1.8*m)blocks.push([]);blocks[blocks.length-1].push(rows[i+1])});
    const cnt=b=>b.reduce((s,c)=>s+c.a.length,0);rows=blocks.sort((a,b)=>cnt(b)-cnt(a))[0]}
+  // affine : une colonne doit avoir des codes dans les lignes retenues, et inversement
+  for(let it=0;it<2;it++){
+    const y0=rows[0].m-0.5*Hh,y1=rows[rows.length-1].m+0.5*Hh;
+    let cs=clus(cand.filter(c=>c.cy>y0&&c.cy<y1),'cx',0.7*Hh).filter(c=>c.a.length>=Math.max(2,Math.ceil(rows.length*0.5)));
+    if(cs.length<3)break;
+    const d=cs.slice(1).map((g,i)=>g.m-cs[i].m),m=med(d),blocks=[[cs[0]]];d.forEach((x,i)=>{if(x>1.6*m)blocks.push([]);blocks[blocks.length-1].push(cs[i+1])});
+    const cnt=b=>b.reduce((q,c)=>q+c.a.length,0);left=blocks.sort((a,b)=>cnt(b)-cnt(a))[0];
+    const x0=left[0].m-0.6*Hh,x1=left[left.length-1].m+0.6*Hh;
+    let rs=clus(cand.filter(c=>c.cx>x0&&c.cx<x1),'cy',0.6*Hh).filter(r=>r.a.length>=Math.max(2,Math.ceil(left.length*0.5)));
+    if(rs.length<3)break;
+    const e=rs.slice(1).map((g,i)=>g.m-rs[i].m),me=med(e),rb=[[rs[0]]];e.forEach((x,i)=>{if(x>1.6*me)rb.push([]);rb[rb.length-1].push(rs[i+1])});
+    rows=rb.sort((a,b)=>cnt(b)-cnt(a))[0];
+  }
   const colM=regular(left),rowM=regular(rows);
   if(colM.length<3||rowM.length<3)return null;
   const pitch=med([...colM.slice(1).map((v,i)=>v-colM[i]),...rowM.slice(1).map((v,i)=>v-rowM[i])]);
@@ -481,6 +495,7 @@ function vote(items){ // chaque code vote pour ses voisins qui lui ressemblent :
   return lab;
 }
 async function readSeqs(w,col,g,refs){
+  const inM=new Set(refs.filter(r=>r.k).map(r=>r.k.c));
   // les séquences sont alignées à gauche sur des colonnes régulières : on lit chaque emplacement
   const Hh=g.H;let rows=g.seqs.filter(r=>r.length);if(!rows.length)return[];
   // colonne de départ : celle où commencent le plus de lignes
@@ -495,10 +510,12 @@ async function readSeqs(w,col,g,refs){
   if(gaps.length){const f=gaps.map(gp=>gp/Math.max(1,Math.round(gp/sp)));sp=med(f)}
   const cw=Math.min(med(rows.flat().map(c=>c.w).filter(v=>v<1.4*Hh))||Hh,1.25*Hh);
   const slots=[0,1,2,3,4,5].map(k=>left+cw/2+k*sp);
-  // lignes à sonder : régulièrement espacées, calées sur les lignes trouvées
-  const ys=[...new Set(g.seqs.filter(r=>r.length).map(r=>r[0].cy).filter(y=>y>y0-rs&&y<y1+rs))].sort((p,q)=>p-q),dy=ys.slice(1).map((v,i)=>v-ys[i]).filter(d=>d>1.2*Hh);
-  let rsp=dy.length?Math.min(...dy):2.5*Hh;if(dy.length)rsp=med(dy.map(d=>d/Math.max(1,Math.round(d/rsp))));
-  const probes=[];for(let y=gy[0];y<=gy[gy.length-1]+rsp*1.05&&probes.length<6;y+=rsp){const near=rows.find(r=>Math.abs(r[0].cy-y)<0.4*rsp);probes.push(near?near.reduce((q,c)=>q+c.cy,0)/near.length:y);if(near)y=probes[probes.length-1]}
+  // lignes à sonder : les lignes bien alignées, plus celles qui manquent entre elles
+  const gyy=good.map(r=>r.reduce((q,c)=>q+c.cy,0)/r.length).sort((p,q)=>p-q),ref=0.75*g.pitch,probes=[gyy[0]];
+  let rsp=ref;
+  for(let i=1;i<gyy.length;i++){const gap=gyy[i]-gyy[i-1],k=Math.max(1,Math.round(gap/ref));rsp=gap/k;for(let j=1;j<=k;j++)probes.push(gyy[i-1]+gap*j/k)}
+  if(gyy.length>1){const gs=gyy.slice(1).map((v,i)=>(v-gyy[i])/Math.max(1,Math.round((v-gyy[i])/ref)));rsp=med(gs)}
+  for(let j=1;probes.length<6&&j<=2;j++)probes.push(gyy[gyy.length-1]+j*rsp);
   const out=[];
   for(const cy of probes){
     const codes=[];let cost=0;
@@ -506,7 +523,7 @@ async function readSeqs(w,col,g,refs){
       if(x>col.width-Hh*0.5)break;
       const k=await readCell(w,col,x,cy,sp*1.05),cv=crop(col,x,cy,sp*0.95,sp*0.62),sg=cv&&sig(cv);
       const pool=refs.concat([{k,s:sg}]),l=vote(pool)[pool.length-1];
-      const ok=l&&l.best<0.28?l.c:(k&&k.d<=0.4?k.c:null);
+      let ok=l&&l.best<0.28?l.c:(k&&k.d===0?k.c:null);if(ok&&!inM.has(ok))ok=null;
       if(!ok)break;codes.push(ok);cost+=ok===(k&&k.c)?k.d:0.2;
     }
     if(codes.length>=2&&cost/codes.length<=0.5&&!out.some(q=>q.join()===codes.join()))out.push(codes);
@@ -515,12 +532,12 @@ async function readSeqs(w,col,g,refs){
   return res;
 }
 // compte les cases vides du tampon (carrés pointillés au-dessus des séquences)
-function bufferCount(mask,W,H,g,left,firstY,rsp){
+function bufferCount(mask,W,H,g,left,firstY,rsp,slope=0){
   const Hh=g.H,x0=Math.max(0,Math.round(left-1.5*Hh)),x1=Math.min(W-1,Math.round(left+22*Hh)),y0=Math.max(0,Math.round(firstY-6*rsp)),y1=Math.round(firstY-0.6*rsp);
   if(y1<=y0)return 0;
   // lignes de l'encre courtes uniquement (supprime cadres)
   const lim=Math.max(20,Hh*1.2);
-  const sub=(x,y)=>mask[y*W+x];
+  const sub=(x,y)=>{y=Math.round(y+slope*(x-left));return y>=0&&y<H?mask[y*W+x]:0};
   const bh=Math.max(4,Math.round(Hh*0.45));let best=null;
   for(let ya=y0;ya+bh<y1;ya+=2){
     const col=[];for(let x=x0;x<=x1;x++){let n=0;for(let y=ya;y<ya+bh;y++)n+=sub(x,y);col.push(n)}
@@ -575,7 +592,7 @@ async function runOCR(){
   status('Lecture des séquences…',null);
   await w.setParameters({tessedit_pageseg_mode:'7'});
   const sq=await readSeqs(w,col,a.g,a.items.map(it=>({k:a.grid[it.r][it.c]?{c:a.grid[it.r][it.c],d:a.cost[it.r][it.c]===0?0:0.4}:null,s:it.s})));
-  a.seqs=sq;a.buffer=sq.meta?bufferCount(a.mask,a.mw,a.mh,a.g,sq.meta.left,sq.meta.firstY,sq.meta.rsp):0;
+  a.seqs=sq;a.buffer=sq.meta?bufferCount(a.mask,a.mw,a.mh,a.g,sq.meta.left,sq.meta.firstY,sq.meta.rsp,(()=>{const p=a.fit(0,0),q=a.fit(0,1);return(q[1]-p[1])/((q[0]-p[0])||1)})()):0;
   await w.setParameters({tessedit_pageseg_mode:'11'});
   a.n=a.grid.flat().filter(Boolean).length;
   return a;
@@ -592,7 +609,7 @@ async function handleFile(file){
     if(a.buffer){buffer=a.buffer;store.set('buffer',buffer)}
     const miss=grid.flat().filter(v=>!v).length;
     renderAll();
-    status(`Grille ${grid.length}×${grid[0].length} lue`+(miss?`, ${miss} case${miss>1?'s':''} à compléter (en rouge)`:'')+`, ${a.seqs.length} séquence${a.seqs.length>1?'s':''} trouvée${a.seqs.length>1?'s':''}`+(a.buffer?`, tampon de ${a.buffer} cases`:', tampon non détecté (règle-le à la main)')+`. Vérifie, puis suis le chemin.`,null,!!miss);
+    status(`Grille ${grid.length}×${grid[0].length} lue`+(miss?`, ${miss} case${miss>1?'s':''} à compléter (en rouge)`:'')+`, ${a.seqs.length} séquence${a.seqs.length>1?'s':''} trouvée${a.seqs.length>1?'s':''}`+(a.buffer?`, tampon de ${a.buffer} cases`:', tampon non détecté (règle-le à la main)')+(grid.length!==grid[0].length?'. Attention : les grilles du jeu sont carrées, celle-ci ne l\'est pas. Recadre plus serré sur la matrice et rescanne.':'. Vérifie, puis suis le chemin.'),null,!!miss||grid.length!==grid[0].length);
     $('mxT').scrollIntoView({behavior:'smooth',block:'start'});
   }catch(e){status('Erreur : '+e.message,null,true)}
 }
