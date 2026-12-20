@@ -112,7 +112,8 @@ h1 small{display:block;font-size:16px;font-weight:600;color:var(--dim);letter-sp
     <h2 id="sqT">Séquences <span>Touche un nom pour l'ignorer</span></h2>
     <div class="in">
       <div class="row"><span class="lbl">Tampon</span>
-        <div class="step"><button id="bufM" aria-label="Moins de cases">−</button><output id="bufV">6</output><button id="bufP" aria-label="Plus de cases">+</button></div></div>
+        <div class="step"><button id="bufM" aria-label="Moins de cases">−</button><output id="bufV">6</output><button id="bufP" aria-label="Plus de cases">+</button></div>
+        <button class="ghost" id="bufLk" aria-pressed="false">Détection auto</button></div>
       <div class="buf" id="bufBox"></div>
       <div id="seqs" style="margin-top:12px"></div>
       <button class="ghost" id="addSeq" style="margin-top:6px">+ Ajouter une séquence</button>
@@ -155,7 +156,7 @@ const store={get(k,d){try{const v=localStorage.getItem('bscan.'+k);return v==nul
 let grid=[['1C','BD','55','E9','55'],['1C','BD','1C','55','E9'],['55','E9','E9','BD','BD'],['55','FF','FF','1C','7A'],['55','1C','1C','55','1C']];
 let seqs=[['BD','E9','1C'],['BD','7A','BD'],['BD','1C','BD','55']];
 let enabled=[true,true,true];
-let buffer=store.get('buffer',6);
+let buffer=store.get('buffer',6),bufLock=store.get('bufLock',false);
 let brush=null, sol=null, photo=null, showPath=true, sample=true;
 
 // ---------- solveur ----------
@@ -217,6 +218,7 @@ function renderAll(){
   sol=solveBreach(grid,seqs,buffer,enabled);
   renderMatrix();renderSeqs();renderBuf();renderPath();drawPhoto();
   $('bufV').value=buffer;$('szV').value=grid.length;
+  $('bufLk').textContent=bufLock?'Fixé à '+buffer+' (toucher pour auto)':'Détection auto';$('bufLk').setAttribute('aria-pressed',bufLock);
   $('mxInfo').textContent=sample?'Exemple':(photo?'Lue sur la photo':'Saisie');
 }
 function renderMatrix(){
@@ -557,9 +559,17 @@ function bufferCount(mask,W,H,g,left,firstY,rsp,slope=0){
     const inner=runs.filter(r=>r[0]>0&&r[0]+r[1]<col.length&&r[1]>=0.35*Hh&&r[1]<=2*Hh);
     if(inner.length<3)continue;
     const mw=med(inner.map(r=>r[1])),ok=inner.filter(r=>Math.abs(r[1]-mw)<0.25*mw),cs=ok.map(r=>r[0]+r[1]/2);
-    const ds=cs.slice(1).map((v,i)=>v-cs[i]),pt=med(ds);let chain=1,bestChain=1;
-    for(const d of ds){chain=Math.abs(d-pt)<0.15*pt&&d<3*Hh?chain+1:1;bestChain=Math.max(bestChain,chain)}
-    if(!best||bestChain>best.n)best={n:bestChain,ya};
+    const ds=cs.slice(1).map((v,i)=>v-cs[i]),pt=med(ds);let chain=1,bn=1,st0=0,be=0,bs=0;
+    ds.forEach((d,i)=>{if(Math.abs(d-pt)<0.15*pt&&d<3*Hh)chain++;else{chain=1;st0=i+1}if(chain>bn){bn=chain;bs=st0;be=i+1}});
+    if(mw<0.6*Hh)continue;
+    if(!best||bn>best.n||(bn===best.n&&mw>best.mw))best={n:bn,ya,mw,pt,cs,bs,be,runs};
+  }
+  if(best&&best.n>=3){
+    // bout de chaîne : une case dont un seul bord est visible (l'autre se confond avec le cadre)
+    const {mw,pt,cs,runs}=best,tol=Math.max(2,0.3*(pt-mw));let bn=best.n;
+    let c=cs[best.be];for(;;){const r=runs.find(r=>Math.abs(r[0]-(c+pt-mw/2))<tol&&r[1]>=0.9*mw);if(!r||bn>=12)break;bn++;c+=pt}
+    c=cs[best.bs];for(;;){const r=runs.find(r=>Math.abs(r[0]+r[1]-(c-pt+mw/2))<tol&&r[1]>=0.9*mw);if(!r||bn>=12)break;bn++;c-=pt}
+    best.n=bn;
   }
   return best&&best.n>=3&&best.n<=12?best.n:0;
 }
@@ -618,10 +628,10 @@ async function handleFile(file){
     if(!a){status("Je n'ai pas trouvé de grille. Rapproche-toi de l'écran, bien en face, sans reflet, ou corrige à la main ci-dessous.",null,true);return}
     grid=a.grid;photo.pos=a.pos;photo.pitch=a.pitch;photo.scale=a.scale;
     seqs=a.seqs.length?a.seqs:[[]];enabled=seqs.map(()=>true);
-    if(a.buffer){buffer=a.buffer;store.set('buffer',buffer)}
+    const seen=a.buffer;if(a.buffer&&!bufLock){buffer=a.buffer;store.set('buffer',buffer)}
     const miss=grid.flat().filter(v=>!v).length;
     renderAll();
-    status(`Grille ${grid.length}×${grid[0].length} lue`+(miss?`, ${miss} case${miss>1?'s':''} à compléter (en rouge)`:'')+`, ${a.seqs.length} séquence${a.seqs.length>1?'s':''} trouvée${a.seqs.length>1?'s':''}`+(a.buffer?`, tampon de ${a.buffer} cases`:', tampon non détecté (règle-le à la main)')+(grid.length!==grid[0].length?'. Attention : les grilles du jeu sont carrées, celle-ci ne l\'est pas. Recadre plus serré sur la matrice et rescanne.':'. Vérifie, puis suis le chemin.'),null,!!miss||grid.length!==grid[0].length);
+    status(`Grille ${grid.length}×${grid[0].length} lue`+(miss?`, ${miss} case${miss>1?'s':''} à compléter (en rouge)`:'')+`, ${a.seqs.length} séquence${a.seqs.length>1?'s':''} trouvée${a.seqs.length>1?'s':''}`+(bufLock?`, tampon fixé à ${buffer} cases`+(seen&&seen!==buffer?` (la photo semble en montrer ${seen})`:''):a.buffer?`, tampon de ${a.buffer} cases (compte-les : si c'est faux, corrige avec − ou +, ce sera retenu)`:', tampon non détecté (règle-le à la main)')+(grid.length!==grid[0].length?'. Attention : les grilles du jeu sont carrées, celle-ci ne l\'est pas. Recadre plus serré sur la matrice et rescanne.':'. Vérifie, puis suis le chemin.'),null,!!miss||grid.length!==grid[0].length);
     $('mxT').scrollIntoView({behavior:'smooth',block:'start'});
   }catch(e){status('Erreur : '+e.message,null,true)}
 }
@@ -630,7 +640,7 @@ async function handleFile(file){
 $('camIn').onchange=e=>{handleFile(e.target.files[0]);e.target.value=''};
 $('galIn').onchange=e=>{handleFile(e.target.files[0]);e.target.value=''};
 $('phTog').onclick=()=>{showPath=!showPath;$('phTog').textContent=showPath?'Photo entière':'Chemin sur la matrice';drawPhoto()};
-$('phRe').onclick=async()=>{if(!photo)return;try{const a=await runOCR();if(a){grid=a.grid;photo.pos=a.pos;photo.pitch=a.pitch;photo.scale=a.scale;if(a.seqs.length){seqs=a.seqs;enabled=seqs.map(()=>true)}if(a.buffer){buffer=a.buffer;store.set('buffer',buffer)}renderAll();status('Lecture refaite.',null)}else status('Toujours rien de lisible sur cette photo.',null,true)}catch(e){status('Erreur : '+e.message,null,true)}};
+$('phRe').onclick=async()=>{if(!photo)return;try{const a=await runOCR();if(a){grid=a.grid;photo.pos=a.pos;photo.pitch=a.pitch;photo.scale=a.scale;if(a.seqs.length){seqs=a.seqs;enabled=seqs.map(()=>true)}if(a.buffer&&!bufLock){buffer=a.buffer;store.set('buffer',buffer)}renderAll();status('Lecture refaite.',null)}else status('Toujours rien de lisible sur cette photo.',null,true)}catch(e){status('Erreur : '+e.message,null,true)}};
 $('mx').onclick=e=>{const b=e.target.closest('.cell');if(!b)return;
   if(brush===null){status('Choisis d\'abord un code dans « Corriger », puis touche la case.',null);return}
   grid[b.dataset.r][b.dataset.c]=brush==='??'?null:brush;sample=false;renderAll()};
@@ -643,7 +653,9 @@ $('seqs').onclick=e=>{const b=e.target.closest('button');if(!b)return;const d=b.
   sample=false;renderAll()};
 $('addSeq').onclick=()=>{seqs.push([]);enabled.push(true);renderAll()};
 const setBuf=v=>{buffer=Math.max(2,Math.min(12,v));store.set('buffer',buffer);renderAll()};
-$('bufM').onclick=()=>setBuf(buffer-1);$('bufP').onclick=()=>setBuf(buffer+1);
+const manBuf=v=>{bufLock=true;store.set('bufLock',true);setBuf(v)};
+$('bufM').onclick=()=>manBuf(buffer-1);$('bufP').onclick=()=>manBuf(buffer+1);
+$('bufLk').onclick=()=>{bufLock=!bufLock;store.set('bufLock',bufLock);renderAll()};
 const resize=n=>{n=Math.max(3,Math.min(9,n));grid=Array.from({length:n},(_,r)=>Array.from({length:n},(_,c)=>grid[r]&&grid[r][c]!==undefined?grid[r][c]:null));if(photo)photo.pos=null;sample=false;renderAll()};
 $('szM').onclick=()=>resize(grid.length-1);$('szP').onclick=()=>resize(grid.length+1);
 $('clr').onclick=()=>{grid=grid.map(r=>r.map(()=>null));seqs=[[]];enabled=[true];photo=null;sample=false;renderAll()};
