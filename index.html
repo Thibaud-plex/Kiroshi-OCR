@@ -505,7 +505,7 @@ async function readSeqs(w,col,g,refs){
   const gy=good.map(r=>r[0].cy).sort((p,q)=>p-q),rs=gy.length>1?med(gy.slice(1).map((v,i)=>v-gy[i])):2.5*Hh;
   const y0=gy[0]-1.3*rs,y1=gy[gy.length-1]+1.3*rs;
   rows=rows.filter(r=>{const mx=Math.min(...r.map(c=>c.x0));return good.includes(r)||(r[0].cy>y0&&r[0].cy<y1&&mx>left-0.7*Hh&&mx<left+4*Hh)});
-  const gaps=[];for(const r of rows){const xs=r.map(c=>c.x0).sort((p,q)=>p-q);for(let i=1;i<xs.length;i++)if(xs[i]-xs[i-1]>0.8*Hh)gaps.push(xs[i]-xs[i-1])}
+  const gaps=[];for(const r of good){const xs=r.map(c=>c.x0).sort((p,q)=>p-q);for(let i=1;i<xs.length;i++)if(xs[i]-xs[i-1]>0.8*Hh)gaps.push(xs[i]-xs[i-1])}
   let sp=gaps.length?Math.min(...gaps):1.7*Hh;
   if(gaps.length){const f=gaps.map(gp=>gp/Math.max(1,Math.round(gp/sp)));sp=med(f)}
   const cw=Math.min(med(rows.flat().map(c=>c.w).filter(v=>v<1.4*Hh))||Hh,1.25*Hh);
@@ -516,15 +516,27 @@ async function readSeqs(w,col,g,refs){
   for(let i=1;i<gyy.length;i++){const gap=gyy[i]-gyy[i-1],k=Math.max(1,Math.round(gap/ref));rsp=gap/k;for(let j=1;j<=k;j++)probes.push(gyy[i-1]+gap*j/k)}
   if(gyy.length>1){const gs=gyy.slice(1).map((v,i)=>(v-gyy[i])/Math.max(1,Math.round((v-gyy[i])/ref)));rsp=med(gs)}
   for(let j=1;probes.length<6&&j<=2;j++)probes.push(gyy[gyy.length-1]+j*rsp);
-  const out=[];
+  // 1) lit tous les emplacements plausibles ; 2) vote : les codes qui se ressemblent se corrigent entre eux
+  const grid2=[],pool=refs.slice();
   for(const cy of probes){
-    const codes=[];let cost=0;
+    const row=[];let miss=0;
     for(const x of slots){
       if(x>col.width-Hh*0.5)break;
       const k=await readCell(w,col,x,cy,sp*1.05),cv=crop(col,x,cy,sp*0.95,sp*0.62),sg=cv&&sig(cv);
-      const pool=refs.concat([{k,s:sg}]),l=vote(pool)[pool.length-1];
-      let ok=l&&l.best<0.28?l.c:(k&&k.d===0?k.c:null);if(ok&&!inM.has(ok))ok=null;
-      if(!ok)break;codes.push(ok);cost+=ok===(k&&k.c)?k.d:0.2;
+      const it={k:k&&k.d<=0.8?k:null,s:sg};row.push(it);pool.push(it);
+      if(!k){if(++miss>=2)break}else miss=0;
+    }
+    grid2.push(row);
+  }
+  const lab=vote(pool),idx=new Map(pool.map((it,i)=>[it,i]));
+  const out=[];
+  for(const row of grid2){
+    const codes=[];let cost=0;
+    for(const it of row){
+      const l=lab[idx.get(it)];
+      let ok=l&&(l.best<0.28||(it.k&&it.k.c===l.c&&it.k.d<=0.4))?l.c:(it.k&&it.k.d===0?it.k.c:null);
+      if(ok&&!inM.has(ok))ok=null;
+      if(!ok)break;codes.push(ok);cost+=it.k&&it.k.c===ok?it.k.d:0.2;
     }
     if(codes.length>=2&&cost/codes.length<=0.5&&!out.some(q=>q.join()===codes.join()))out.push(codes);
   }
@@ -605,7 +617,7 @@ async function handleFile(file){
     const a=await runOCR();
     if(!a){status("Je n'ai pas trouvé de grille. Rapproche-toi de l'écran, bien en face, sans reflet, ou corrige à la main ci-dessous.",null,true);return}
     grid=a.grid;photo.pos=a.pos;photo.pitch=a.pitch;photo.scale=a.scale;
-    if(a.seqs.length){seqs=a.seqs;enabled=seqs.map(()=>true)}
+    seqs=a.seqs.length?a.seqs:[[]];enabled=seqs.map(()=>true);
     if(a.buffer){buffer=a.buffer;store.set('buffer',buffer)}
     const miss=grid.flat().filter(v=>!v).length;
     renderAll();
