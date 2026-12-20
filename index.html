@@ -431,7 +431,9 @@ function crop(col,cx,cy,w,h){ // découpe une case, seuil d'Otsu local, texte no
   const x=cv.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,cv.width,cv.height);
   const t=document.createElement('canvas');t.width=cw;t.height=ch;const tx=t.getContext('2d'),id=tx.createImageData(cw,ch);
   for(let i=0;i<N;i++){const on=L[i]>bt;id.data[i*4]=id.data[i*4+1]=id.data[i*4+2]=on?0:255;id.data[i*4+3]=255}
-  tx.putImageData(id,0,0);x.imageSmoothingEnabled=true;x.drawImage(t,pad,pad,cv.width-pad*2,cv.height-pad*2);return cv;
+  tx.putImageData(id,0,0);x.imageSmoothingEnabled=true;x.drawImage(t,pad,pad,cv.width-pad*2,cv.height-pad*2);
+  {let a=0,na=0,b=0,nb=0;for(let i=0;i<N;i++){if(L[i]>bt){a+=L[i];na++}else{b+=L[i];nb++}}cv.contrast=(na?a/na:0)-(nb?b/nb:0);cv.inkFrac=na/N}
+  return cv;
 }
 async function readCell(w,col,cx,cy,pitch){
   let best=null;
@@ -496,14 +498,18 @@ function vote(items){ // chaque code vote pour ses voisins qui lui ressemblent :
   }
   return lab;
 }
-async function readSeqs(w,col,g,refs){
+async function readSeqs(w,col,g,refs,mctr){
   const inM=new Set(refs.filter(r=>r.k).map(r=>r.k.c));
   // les séquences sont alignées à gauche sur des colonnes régulières : on lit chaque emplacement
   const Hh=g.H;let rows=g.seqs.filter(r=>r.length);if(!rows.length)return[];
   // colonne de départ : celle où commencent le plus de lignes
-  const starts=clus(rows.map(r=>({x:Math.min(...r.map(c=>c.x0))})),'x',0.6*Hh).sort((p,q)=>q.a.length-p.a.length);
-  const left=starts[0].m;
-  const good=rows.filter(r=>Math.abs(Math.min(...r.map(c=>c.x0))-left)<0.7*Hh);
+  // colonne de départ : celle où commencent le plus de lignes espacées comme des séquences (pas du texte de fond serré)
+  const starts=clus(rows.map(r=>({x:Math.min(...r.map(c=>c.x0)),y:r[0].cy,r})),'x',0.6*Hh).map(c=>{
+    const a=c.a.slice().sort((p,q)=>p.y-q.y);let run=[a[0]],bestRun=[a[0]];
+    for(let i=1;i<a.length;i++){const d=a[i].y-a[i-1].y;if(d>0.5*g.pitch&&d<1.6*g.pitch)run.push(a[i]);else run=[a[i]];if(run.length>bestRun.length||(run.length===bestRun.length&&run.filter(o=>o.r.length>=2).length>bestRun.filter(o=>o.r.length>=2).length))bestRun=run.slice()}
+    const multi=bestRun.filter(o=>o.r.length>=2).length;
+    return{m:c.m,score:multi*20+bestRun.length,y:bestRun[0].y,rows:bestRun.map(o=>o.r)}}).sort((p,q)=>q.score-p.score||p.y-q.y);
+  const left=starts[0].m,good=starts[0].rows;
   const gy=good.map(r=>r[0].cy).sort((p,q)=>p-q),rs=gy.length>1?med(gy.slice(1).map((v,i)=>v-gy[i])):2.5*Hh;
   const y0=gy[0]-1.3*rs,y1=gy[gy.length-1]+1.3*rs;
   rows=rows.filter(r=>{const mx=Math.min(...r.map(c=>c.x0));return good.includes(r)||(r[0].cy>y0&&r[0].cy<y1&&mx>left-0.7*Hh&&mx<left+4*Hh)});
@@ -513,18 +519,21 @@ async function readSeqs(w,col,g,refs){
   const cw=Math.min(med(rows.flat().map(c=>c.w).filter(v=>v<1.4*Hh))||Hh,1.25*Hh);
   const slots=[0,1,2,3,4,5].map(k=>left+cw/2+k*sp);
   // lignes à sonder : les lignes bien alignées, plus celles qui manquent entre elles
-  const gyy=good.map(r=>r.reduce((q,c)=>q+c.cy,0)/r.length).sort((p,q)=>p-q),ref=0.75*g.pitch,probes=[gyy[0]];
+  const gyy=good.map(r=>r.reduce((q,c)=>q+c.cy,0)/r.length).sort((p,q)=>p-q),ref=0.75*g.pitch,probes=[gyy[0]],above=[];
   let rsp=ref;
   for(let i=1;i<gyy.length;i++){const gap=gyy[i]-gyy[i-1],k=Math.max(1,Math.round(gap/ref));rsp=gap/k;for(let j=1;j<=k;j++)probes.push(gyy[i-1]+gap*j/k)}
   if(gyy.length>1){const gs=gyy.slice(1).map((v,i)=>(v-gyy[i])/Math.max(1,Math.round((v-gyy[i])/ref)));rsp=med(gs)}
   for(let j=1;probes.length<6&&j<=2;j++)probes.push(gyy[gyy.length-1]+j*rsp);
+  if(gyy[0]-rsp>g.rowM[0]-1.2*g.pitch)probes.unshift(gyy[0]-rsp);
   // 1) lit tous les emplacements plausibles ; 2) vote : les codes qui se ressemblent se corrigent entre eux
   const grid2=[],pool=refs.slice();
   for(const cy of probes){
     const row=[];let miss=0;
     for(const x of slots){
       if(x>col.width-Hh*0.5)break;
-      const k=await readCell(w,col,x,cy,sp*1.05),cv=crop(col,x,cy,sp*0.95,sp*0.62),sg=cv&&sig(cv);
+      const cv=crop(col,x,cy,sp*0.95,sp*0.62);
+      if(!cv||cv.contrast<0.35*mctr||cv.inkFrac<0.04){row.push({empty:1});break}
+      const k=await readCell(w,col,x,cy,sp*1.05),sg=sig(cv);
       const it={k:k&&k.d<=0.8?k:null,s:sg};row.push(it);pool.push(it);
       if(!k){if(++miss>=2)break}else miss=0;
     }
@@ -535,6 +544,7 @@ async function readSeqs(w,col,g,refs){
   for(const row of grid2){
     const codes=[];let cost=0;
     for(const it of row){
+      if(it.empty)break;
       const l=lab[idx.get(it)];
       let ok=l&&(l.best<0.28||(it.k&&it.k.c===l.c&&it.k.d<=0.4))?l.c:(it.k&&it.k.d===0?it.k.c:null);
       if(ok&&!inM.has(ok))ok=null;
@@ -605,7 +615,7 @@ async function runOCR(){
     status(`Lecture des codes… ${++i}/${R*C}`,i/(R*C));
     const k=await readCell(w,col,a.pos[r][c][0],a.pos[r][c][1],a.pitch);
     if(k){a.grid[r][c]=k.c;a.cost[r][c]=k.d}
-    const cv=crop(col,a.pos[r][c][0],a.pos[r][c][1],a.pitch*0.9,a.pitch*0.62);a.sig[r][c]=cv&&sig(cv);
+    const cv=crop(col,a.pos[r][c][0],a.pos[r][c][1],a.pitch*0.9,a.pitch*0.62);a.sig[r][c]=cv&&sig(cv);if(cv)(a.ctr=a.ctr||[]).push(cv.contrast);
   }
   await squareUp(w,a,col);
   const items=[];a.grid.forEach((row,r)=>row.forEach((v,c)=>items.push({r,c,k:v?{c:v,d:a.cost[r][c]}:null,s:a.sig[r]&&a.sig[r][c]})));
@@ -613,7 +623,7 @@ async function runOCR(){
   vote(items).forEach((l,i)=>{const it=items[i];if(!l)return;if(a.grid[it.r][it.c]!==l.c){a.grid[it.r][it.c]=l.c;a.cost[it.r][it.c]=0.2}});
   status('Lecture des séquences…',null);
   await w.setParameters({tessedit_pageseg_mode:'7'});
-  const sq=await readSeqs(w,col,a.g,a.items.map(it=>({k:a.grid[it.r][it.c]?{c:a.grid[it.r][it.c],d:a.cost[it.r][it.c]===0?0:0.4}:null,s:it.s})));
+  const sq=await readSeqs(w,col,a.g,a.items.map(it=>({k:a.grid[it.r][it.c]?{c:a.grid[it.r][it.c],d:a.cost[it.r][it.c]===0?0:0.4}:null,s:it.s})),med(a.ctr||[0]));
   a.seqs=sq;a.buffer=sq.meta?bufferCount(a.mask,a.mw,a.mh,a.g,sq.meta.left,sq.meta.firstY,sq.meta.rsp,(()=>{const p=a.fit(0,0),q=a.fit(0,1);return(q[1]-p[1])/((q[0]-p[0])||1)})()):0;
   await w.setParameters({tessedit_pageseg_mode:'11'});
   a.n=a.grid.flat().filter(Boolean).length;
