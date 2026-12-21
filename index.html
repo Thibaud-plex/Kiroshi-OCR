@@ -550,7 +550,7 @@ async function readSeqs(w,col,g,refs,mctr){
       if(ok&&!inM.has(ok))ok=null;
       if(!ok)break;codes.push(ok);cost+=it.k&&it.k.c===ok?it.k.d:0.2;
     }
-    if(codes.length>=2&&cost/codes.length<=0.5&&!out.some(q=>q.join()===codes.join()))out.push(codes);
+    if(codes.length>=2&&cost/codes.length<=0.5)out.push(codes);
   }
   const res=out.slice(0,5);res.meta={left,firstY:probes[0],rsp};
   return res;
@@ -562,17 +562,20 @@ function bufferCount(mask,W,H,g,left,firstY,rsp,slope=0){
   // lignes de l'encre courtes uniquement (supprime cadres)
   const lim=Math.max(20,Hh*1.2);
   const sub=(x,y)=>{y=Math.round(y+slope*(x-left));return y>=0&&y<H?mask[y*W+x]:0};
-  const bh=Math.max(4,Math.round(Hh*0.45));let best=null;
-  for(let ya=y0;ya+bh<y1;ya+=2){
+  let best=null;
+  for(const bf of [0.45,0.25,0.12])for(let bh=Math.max(3,Math.round(Hh*bf)),ya=y0;ya+bh<y1;ya+=2){
     const col=[];for(let x=x0;x<=x1;x++){let n=0;for(let y=ya;y<ya+bh;y++)n+=sub(x,y);col.push(n)}
     const runs=[];let st=-1;for(let i=0;i<=col.length;i++){const z=i<col.length&&col[i]===0;if(z&&st<0)st=i;if(!z&&st>=0){runs.push([st,i-st]);st=-1}}
     const inner=runs.filter(r=>r[0]>0&&r[0]+r[1]<col.length&&r[1]>=0.35*Hh&&r[1]<=2*Hh);
     if(inner.length<3)continue;
-    const mw=med(inner.map(r=>r[1])),ok=inner.filter(r=>Math.abs(r[1]-mw)<0.25*mw),cs=ok.map(r=>r[0]+r[1]/2);
+    // largeurs : intérieurs des cases (les plus larges) et, parfois, espaces entre cases (plus étroits)
+    const wsr=inner.map(r=>r[1]).sort((p,q)=>p-q);let cut=0;for(let i=1;i<wsr.length;i++)if(wsr[i]>1.35*wsr[i-1]&&(!cut||wsr[i]-wsr[i-1]>wsr[cut]-wsr[cut-1]))cut=i;
+    const big=cut&&wsr.length-cut>=3?wsr.slice(cut):wsr;
+    const mw=med(big),ok=inner.filter(r=>Math.abs(r[1]-mw)<0.25*mw),cs=ok.map(r=>r[0]+r[1]/2);
     const ds=cs.slice(1).map((v,i)=>v-cs[i]),pt=med(ds);let chain=1,bn=1,st0=0,be=0,bs=0;
     ds.forEach((d,i)=>{if(Math.abs(d-pt)<0.15*pt&&d<3*Hh)chain++;else{chain=1;st0=i+1}if(chain>bn){bn=chain;bs=st0;be=i+1}});
     if(mw<0.6*Hh)continue;
-    if(!best||bn>best.n||(bn===best.n&&mw>best.mw))best={n:bn,ya,mw,pt,cs,bs,be,runs};
+    if(!best||bn>best.n||(bn===best.n&&mw>best.mw))best={n:bn,ya,mw,pt,cs,bs,be,runs,bh};
   }
   if(best&&best.n>=3){
     // bout de chaîne : une case dont un seul bord est visible (l'autre se confond avec le cadre)
